@@ -1,8 +1,6 @@
 using System.Windows;
 using System.Windows.Threading;
 using BackupBackup.App.Windows;
-using BackupBackup.Core;
-using BackupBackup.Core.Alerts;
 
 namespace BackupBackup.App;
 
@@ -118,8 +116,7 @@ internal sealed class App : Application
                 throw new InvalidOperationException("The app couldn't start.", e.Exception);
             }
 
-            await _controller.ReportAsync(AlertKind.Crash, e.Exception);
-            await _controller.Ask(new Question(Wording.Unexpected.Title, "Your files are safe. If it happens again, restart the PC.", "OK"));
+            await _controller.ShowUnexpectedErrorAsync(e.Exception);
         }
         catch (Exception error)
         {

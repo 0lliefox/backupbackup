@@ -30,6 +30,17 @@ public sealed class SettingsAndAlertTests : IDisposable
     }
 
     [Fact]
+    public void Settings_from_an_earlier_version_keep_the_defaults_for_anything_new()
+    {
+        var path = Path.Combine(_folder, "settings.json");
+        File.WriteAllText(path, "{ \"DriveName\": \"T7\" }");
+
+        Assert.True(new SettingsFile(path).Current.PlaySounds);
+        new SettingsFile(path).Update(s => s with { PlaySounds = false });
+        Assert.False(new SettingsFile(path).Current.PlaySounds);
+    }
+
+    [Fact]
     public void Drive_folder_names_never_clash()
     {
         ChosenFolder[] existing = [new("Photos", null, "/a"), new("Photos 2", null, "/b")];

@@ -23,6 +23,8 @@ internal sealed partial class FoldersView : UserControl
             ShowPrograms();
         };
         Folders.Content = _folders;
+        PlaySounds.IsChecked = controller.Settings.PlaySounds;
+        PlaySounds.WhenToggled(on => controller.SaveSettings(s => s with { PlaySounds = on }));
         Support.Content = new SupportPanel(controller);
         About.Text = $"Backup Backup {Updater.Version}";
         ShowPrograms();

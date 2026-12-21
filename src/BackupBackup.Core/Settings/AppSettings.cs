@@ -31,6 +31,8 @@ public sealed record AppSettings
     /// <summary>Programs that are off by default and were ticked.</summary>
     public IReadOnlyList<string> ProgramsOn { get; init; } = [];
 
+    public bool PlaySounds { get; init; } = true;
+
     public DateTime? LastBackupUtc { get; init; }
 
     /// <summary>Set while a backup runs. Still set at startup means the last one was cut short.</summary>

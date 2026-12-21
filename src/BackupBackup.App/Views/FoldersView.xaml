@@ -15,6 +15,9 @@
                 <TextBlock x:Name="ProgramsHeading" Style="{StaticResource Heading}" Text="Programs" Margin="0,34,0,8" />
                 <ContentControl x:Name="Programs" Focusable="False" />
 
+                <TextBlock Style="{StaticResource Heading}" Text="Sounds" Margin="0,34,0,8" />
+                <CheckBox x:Name="PlaySounds" Content="Play a sound when a backup finishes or needs attention" />
+
                 <TextBlock Style="{StaticResource Heading}" Text="Help from someone else" Margin="0,34,0,8" />
                 <ContentControl x:Name="Support" Focusable="False" />
                 <TextBlock x:Name="About" FontSize="16" Margin="0,30,0,12" />

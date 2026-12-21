@@ -159,6 +159,14 @@ internal sealed class AppController
         return await _alerts.SendWaitingAsync();
     }
 
+    /// <summary>Tells the person about an unexpected error on screen, and reports it.</summary>
+    public async Task ShowUnexpectedErrorAsync(Exception e)
+    {
+        PlaySound(Look.Attention);
+        await ReportAsync(AlertKind.Crash, e);
+        await Ask(new Question(Wording.Unexpected.Title, "Your files are safe. If it happens again, restart the PC.", "OK"));
+    }
+
     public async Task ReportAsync(AlertKind kind, Exception e)
     {
         Log.Write(kind.ToString(), e);
@@ -248,7 +256,7 @@ internal sealed class AppController
         catch (Exception e)
         {
             End();
-            Show(new HomeState(Look.Attention, Wording.Unexpected.Title, Wording.Unexpected.Detail, new HomeButton("Try again", () => BackUpAsync().Forget())));
+            ShowOutcome(new HomeState(Look.Attention, Wording.Unexpected.Title, Wording.Unexpected.Detail, new HomeButton("Try again", () => BackUpAsync().Forget())));
             await ReportAsync(AlertKind.BackupFailed, e);
             return;
         }
@@ -302,7 +310,7 @@ internal sealed class AppController
         catch (Exception e)
         {
             End();
-            Show(new HomeState(Look.Attention, "Something went wrong", "Not all of your files could be brought back. Your backup is still safe on the drive. Try again.",
+            ShowOutcome(new HomeState(Look.Attention, "Something went wrong", "Not all of your files could be brought back. Your backup is still safe on the drive. Try again.",
                 new HomeButton("Try again", () => RecoverAsync(backupId, key, picked, finished).Forget()), new HomeButton("Close", CheckAgain)));
             await ReportAsync(AlertKind.RecoveryFailed, e);
             return;
@@ -346,6 +354,7 @@ internal sealed class AppController
     {
         var recovering = Activity == Activity.Recovering;
         _askingToStop = true;
+        PlaySound(Look.Attention);
         var answer = await Ask(new Question(
             recovering ? "Still getting your files back" : "Still saving your files",
             recovering
@@ -509,8 +518,7 @@ internal sealed class AppController
                 new HomeButton("Save them anyway", () => BackUpAsync(saveUnusualChanges: true).Forget())),
             _ => new HomeState(Look.Attention, words.Title, words.Detail, BackUpButton("Try again")),
         };
-        Show(state with { Problems = result.Problems });
-        Attention?.Invoke();
+        ShowOutcome(state with { Problems = result.Problems });
         if (result.Outcome == BackupOutcome.DriveUnplugged)
         {
             WaitForDrive(Settings.BackupId!.Value, () => BackUpAsync());
@@ -523,7 +531,7 @@ internal sealed class AppController
         var kept = result.KeptBoth > 0 ? $" {Wording.Files(result.KeptBoth)} on this PC {(result.KeptBoth == 1 ? "was" : "were")} different, so both were kept." : "";
         var done = new HomeButton("Finish", finished);
         var open = new HomeButton("Show me the files", () => OpenFolder(AppPaths.RecoveredFiles));
-        Show(result.Outcome switch
+        ShowOutcome(result.Outcome switch
         {
             BackupOutcome.Finished when result.Problems.Count == 0 && result.Recovered == 0 => new HomeState(Look.Done, "Your files are already here", "Everything you picked is already on this PC.", done),
             BackupOutcome.Finished when result.Problems.Count == 0 => new HomeState(Look.Done, $"{Wording.Files(result.Recovered)} brought back", where + kept,
@@ -537,7 +545,6 @@ internal sealed class AppController
             })),
             _ => new HomeState(Look.Calm, "Stopped", $"{Wording.Files(result.Recovered)} brought back so far. Your backup is unchanged.", new HomeButton("Carry on", () => again().Forget()), done),
         } with { Problems = result.Problems });
-        Attention?.Invoke();
         if (result.Outcome == BackupOutcome.DriveUnplugged)
         {
             WaitForDrive(backupId, again);
@@ -576,7 +583,7 @@ internal sealed class AppController
         catch (Exception e)
         {
             End();
-            Show(new HomeState(Look.Attention, "Couldn't make room", "The older versions couldn't be cleared. Your newest copies are safe. Check the drive is plugged in, then try again.", BackUpButton("Try again")));
+            ShowOutcome(new HomeState(Look.Attention, "Couldn't make room", "The older versions couldn't be cleared. Your newest copies are safe. Check the drive is plugged in, then try again.", BackUpButton("Try again")));
             await ReportAsync(AlertKind.BackupFailed, e);
             return;
         }
@@ -637,6 +644,31 @@ internal sealed class AppController
     {
         State = state;
         StateChanged?.Invoke();
+    }
+
+    /// <summary>Shows how a backup or recovery ended, with a sound in case the person has walked away.</summary>
+    private void ShowOutcome(HomeState state)
+    {
+        Show(state);
+        Attention?.Invoke();
+        PlaySound(state.Look);
+    }
+
+    private void PlaySound(Look look)
+    {
+        if (!Settings.PlaySounds)
+        {
+            return;
+        }
+
+        if (look == Look.Done)
+        {
+            Sounds.Done();
+        }
+        else if (look == Look.Attention)
+        {
+            Sounds.NeedsAttention();
+        }
     }
 
     private void Begin(Activity activity, HomeState state)
