@@ -38,7 +38,7 @@ internal sealed class App : Application
         _controller.IsWindowOpen = () => _window.IsVisible;
         _controller.Attention += _window.BringForward;
         _controller.HideRequested += () => _window.Hide();
-        _tray = new TrayIcon(_window.BringForward, () => _ = QuitAsync());
+        _tray = new TrayIcon(_window.BringForward, () => QuitAsync().Forget());
         _controller.Notice += _tray.Notify;
 
         ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Dispatcher.BeginInvoke(_window.BringForward), null, Timeout.Infinite, executeOnlyOnce: false);

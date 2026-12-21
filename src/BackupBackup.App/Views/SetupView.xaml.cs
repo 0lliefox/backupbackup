@@ -109,7 +109,7 @@ internal sealed partial class SetupView : UserControl, IDisposable
                 Step.Content = _support;
                 break;
             default:
-                _ = ShowSummaryAsync();
+                ShowSummaryAsync().Forget();
                 break;
         }
     }

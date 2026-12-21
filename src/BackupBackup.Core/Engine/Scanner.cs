@@ -10,7 +10,8 @@ public static class Scanner
     private const FileAttributes RecallOnOpen = (FileAttributes)0x40000;
     private const FileAttributes RecallOnDataAccess = (FileAttributes)0x400000;
 
-    private static readonly string[] SkippedFiles = ["desktop.ini", "thumbs.db", ".ds_store", "~$*", "*.lrcat.lock"];
+    // Includes this app's own shortcut, which every update rewrites.
+    private static readonly string[] SkippedFiles = ["desktop.ini", "thumbs.db", ".ds_store", "~$*", "*.lrcat.lock", "Backup Backup.lnk"];
 
     // Lightroom rebuilds these by itself, and they can be larger than the photos.
     private static readonly string[] SkippedFolders =

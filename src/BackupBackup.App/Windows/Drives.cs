@@ -57,22 +57,27 @@ internal static class Drives
             var number = new DeviceNumber();
             if (volume.IsInvalid || !DeviceIoControl(volume, GetDeviceNumber, 0, 0, ref number, Marshal.SizeOf<DeviceNumber>(), out _, 0))
             {
+                Log.Write("Couldn't remove the drive: Windows didn't say which disk it's on");
                 return false;
             }
 
             volume.Dispose();
             if (FindDisk(number.Number) is not { } disk || CM_Get_Parent(out var parent, disk, 0) != 0)
             {
+                Log.Write($"Couldn't remove the drive: disk {number.Number} wasn't found");
                 return false;
             }
 
             for (var attempt = 0; attempt < 3; attempt++)
             {
                 var veto = new char[260];
-                if (CM_Request_Device_EjectW(parent, out var reason, veto, veto.Length, 0) == 0 && reason == 0)
+                var result = CM_Request_Device_EjectW(parent, out var reason, veto, veto.Length, 0);
+                if (result == 0 && reason == 0)
                 {
                     return true;
                 }
+
+                Log.Write($"Windows wouldn't remove {DeviceName(parent)}: result {result}, reason {reason}, {new string(veto).TrimEnd('\0')}");
 
                 Thread.Sleep(700);
             }
@@ -83,6 +88,12 @@ internal static class Drives
         }
 
         return false;
+    }
+
+    private static string DeviceName(uint instance)
+    {
+        var name = new char[260];
+        return CM_Get_Device_IDW(instance, name, name.Length, 0) == 0 ? new string(name).TrimEnd('\0') : "the drive";
     }
 
     private static string Serial(string root)
@@ -213,6 +224,9 @@ internal static class Drives
     [DllImport("setupapi.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetupDiDestroyDeviceInfoList(nint devices);
+
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    private static extern int CM_Get_Device_IDW(uint instance, [Out] char[] name, int nameLength, int flags);
 
     [DllImport("cfgmgr32.dll")]
     private static extern int CM_Get_Parent(out uint parent, uint instance, int flags);

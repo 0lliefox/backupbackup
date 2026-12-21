@@ -89,6 +89,9 @@ public sealed record EngineOptions
 {
     public Func<string, long> FreeSpace { get; init; } = path => new DriveInfo(System.IO.Path.GetFullPath(path)).AvailableFreeSpace;
 
+    /// <summary>Replaces the usual check that the drive is still there.</summary>
+    public Func<bool>? IsDriveConnected { get; init; }
+
     /// <summary>The largest file the drive can hold, or null if there's no practical limit.</summary>
     public long? LargestFile { get; init; }
 

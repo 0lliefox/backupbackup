@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using BackupBackup.App.Windows;
 using BackupBackup.Core;
 using BackupBackup.Core.Recovery;
 using BackupBackup.Core.Engine;
@@ -94,7 +95,7 @@ internal sealed partial class RecoverView : UserControl, IDisposable
         }
         else if (stores.Count == 1)
         {
-            _ = OpenAsync(stores[0]);
+            OpenAsync(stores[0]).Forget();
         }
         else
         {
@@ -102,7 +103,7 @@ internal sealed partial class RecoverView : UserControl, IDisposable
             foreach (var store in stores)
             {
                 var button = new Button { Style = (Style)FindResource("OtherButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 10), Content = $"{store.Info.ComputerName}, {store.Info.UserName}, started {store.Info.CreatedUtc.ToLocalTime():d MMMM yyyy}" };
-                button.Click += (_, _) => _ = OpenAsync(store);
+                button.Click += (_, _) => OpenAsync(store).Forget();
                 Backups.Children.Add(button);
             }
         }
@@ -113,7 +114,7 @@ internal sealed partial class RecoverView : UserControl, IDisposable
         _key = null;
         if (store.Info.Lock is { } backupLock)
         {
-            _key = store.Info.Id == _controller.Settings.BackupId ? Windows.Computer.Unprotect(_controller.Settings.ProtectedKey) : null;
+            _key = store.Info.Id == _controller.Settings.BackupId ? Computer.Unprotect(_controller.Settings.ProtectedKey) : null;
             _key ??= await _controller.AskForKeyAsync(backupLock);
             if (_key is null)
             {
@@ -135,7 +136,7 @@ internal sealed partial class RecoverView : UserControl, IDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Windows.Log.Write("Couldn't read the backup", e);
+            Log.Write("Couldn't read the backup", e);
             Intro.Text = "The backup couldn't be read. Unplug the drive, plug it back in, and try again.";
             return;
         }
@@ -155,7 +156,7 @@ internal sealed partial class RecoverView : UserControl, IDisposable
         Where.Text = folder.Length == 0 ? "Everything in your backup" : folder.Replace("/", " > ");
         Up.Visibility = folder.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         var prefix = folder.Length == 0 ? "" : folder + "/";
-        var folders = new SortedDictionary<string, List<StoredFile>>(StringComparer.CurrentCultureIgnoreCase);
+        var folders = new SortedDictionary<string, List<StoredFile>>(ExplorerOrder.Instance);
         var rows = new List<RecoverRow>();
         foreach (var file in Listed().Where(f => f.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
         {
@@ -176,7 +177,7 @@ internal sealed partial class RecoverView : UserControl, IDisposable
         }
 
         Files.ItemsSource = folders.Select(f => new RecoverRow(this, f.Key, $"Folder with {Wording.Files(f.Value.Count)}", prefix + f.Key, f.Value))
-            .Concat(rows.OrderBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase)).ToList();
+            .Concat(rows.OrderBy(r => r.Name, ExplorerOrder.Instance)).ToList();
         if (Files.Items.Count > 0)
         {
             Files.ScrollIntoView(Files.Items[0]);
@@ -198,7 +199,8 @@ internal sealed partial class RecoverView : UserControl, IDisposable
             > MostResults => $"The first {MostResults} matches. Type more of the name to narrow it down",
             _ => $"{Wording.Files(matches.Count)} found",
         };
-        Files.ItemsSource = matches.Take(MostResults).Select(f => FileRow(f, f.Key[(f.Key.LastIndexOf('/') + 1)..], showFolder: true)).ToList();
+        Files.ItemsSource = matches.Take(MostResults).Select(f => FileRow(f, f.Key[(f.Key.LastIndexOf('/') + 1)..], showFolder: true))
+            .OrderBy(r => r.Name, ExplorerOrder.Instance).ToList();
     }
 
     private IEnumerable<StoredFile> Listed() => Older.IsChecked == true ? _files.Concat(_older) : _files;
@@ -256,7 +258,7 @@ internal sealed partial class RecoverView : UserControl, IDisposable
         if (_store is { } store && _picked.Count > 0)
         {
             var files = _files.Concat(_older).Where(f => _picked.Contains(f.FullPath)).ToList();
-            _ = _controller.RecoverAsync(store.Info.Id, _key, files, Finished);
+            _controller.RecoverAsync(store.Info.Id, _key, files, Finished).Forget();
         }
     }
 
@@ -273,7 +275,7 @@ internal sealed partial class RecoverView : UserControl, IDisposable
             "Not now", "Recover everything"));
         if (answer == "Recover everything")
         {
-            _ = _controller.RecoverAsync(store.Info.Id, key, null, Finished);
+            _controller.RecoverAsync(store.Info.Id, key, null, Finished).Forget();
         }
     }
 

@@ -70,7 +70,8 @@ public sealed class EncryptionTests
             Assert.DoesNotContain("private words", Encoding.UTF8.GetString(File.ReadAllBytes(file)));
         }
 
-        using var reader = EncryptedFile.CreateReader(File.OpenRead(folders.Store.PathFor("Documents/letter.txt")), key);
+        using var stored = File.OpenRead(folders.Store.PathFor("Documents/letter.txt"));
+        using var reader = EncryptedFile.CreateReader(stored, key);
         Assert.Equal("more private words", new StreamReader(reader).ReadToEnd());
     }
 

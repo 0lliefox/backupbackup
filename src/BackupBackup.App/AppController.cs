@@ -132,7 +132,7 @@ internal sealed class AppController
             LastBackupUtc = null,
         });
         _drive = drive with { Backups = BackupStore.FindAll(drive.Root) };
-        _ = BackUpAsync();
+        BackUpAsync().Forget();
     }
 
     /// <summary>Works out again what needs saving, for example after the folders were changed.</summary>
@@ -149,7 +149,7 @@ internal sealed class AppController
         }
         else
         {
-            _ = CheckDriveAsync();
+            CheckDriveAsync().Forget();
         }
     }
 
@@ -248,7 +248,7 @@ internal sealed class AppController
         catch (Exception e)
         {
             End();
-            Show(new HomeState(Look.Attention, Wording.Unexpected.Title, Wording.Unexpected.Detail, new HomeButton("Try again", () => _ = BackUpAsync())));
+            Show(new HomeState(Look.Attention, Wording.Unexpected.Title, Wording.Unexpected.Detail, new HomeButton("Try again", () => BackUpAsync().Forget())));
             await ReportAsync(AlertKind.BackupFailed, e);
             return;
         }
@@ -303,7 +303,7 @@ internal sealed class AppController
         {
             End();
             Show(new HomeState(Look.Attention, "Something went wrong", "Not all of your files could be brought back. Your backup is still safe on the drive. Try again.",
-                new HomeButton("Try again", () => _ = RecoverAsync(backupId, key, picked, finished)), new HomeButton("Close", CheckAgain)));
+                new HomeButton("Try again", () => RecoverAsync(backupId, key, picked, finished).Forget()), new HomeButton("Close", CheckAgain)));
             await ReportAsync(AlertKind.RecoveryFailed, e);
             return;
         }
@@ -332,15 +332,15 @@ internal sealed class AppController
         else
         {
             Show(new HomeState(Look.Attention, "The drive is still being used", "Close any windows showing files on the drive, wait a minute, then try again. If it still won't work, shut down the PC before you unplug it.",
-                new HomeButton("Try again", () => _ = RemoveDriveAsync())));
+                new HomeButton("Try again", () => RemoveDriveAsync().Forget())));
         }
     }
 
-    private HomeButton StopButton => new("Stop safely", () => _ = ConfirmStopAsync());
+    private HomeButton StopButton => new("Stop safely", () => ConfirmStopAsync().Forget());
 
-    private HomeButton RemoveButton => new("Safely remove drive", () => _ = RemoveDriveAsync());
+    private HomeButton RemoveButton => new("Safely remove drive", () => RemoveDriveAsync().Forget());
 
-    private HomeButton BackUpButton(string text = "Back up now") => new(text, () => _ = BackUpAsync());
+    private HomeButton BackUpButton(string text = "Back up now") => new(text, () => BackUpAsync().Forget());
 
     public async Task<bool> ConfirmStopAsync()
     {
@@ -502,11 +502,11 @@ internal sealed class AppController
             })),
             BackupOutcome.NotEnoughSpace => new HomeState(Look.Attention, words.Title,
                 words.Detail + (result.OlderVersionsSize > 0 ? $" Older versions of your files take up {Wording.Size(result.OlderVersionsSize)} and can be cleared." : " You could back up fewer folders, or use a bigger drive."),
-                result.OlderVersionsSize > 0 ? new HomeButton("Clear older versions", () => _ = ClearOlderVersionsAsync(result.OlderVersionsSize)) : BackUpButton("Try again"),
+                result.OlderVersionsSize > 0 ? new HomeButton("Clear older versions", () => ClearOlderVersionsAsync(result.OlderVersionsSize).Forget()) : BackUpButton("Try again"),
                 new HomeButton("Change folders", () => ChangeFolders())),
             BackupOutcome.ManyFilesChanged => new HomeState(Look.Attention, words.Title, words.Detail,
                 new HomeButton("Don't save yet", () => Show(new HomeState(Look.Calm, "Nothing was saved", "Your earlier backup is untouched. Ask someone to look at your files before backing up again.", BackUpButton()))),
-                new HomeButton("Save them anyway", () => _ = BackUpAsync(saveUnusualChanges: true))),
+                new HomeButton("Save them anyway", () => BackUpAsync(saveUnusualChanges: true).Forget())),
             _ => new HomeState(Look.Attention, words.Title, words.Detail, BackUpButton("Try again")),
         };
         Show(state with { Problems = result.Problems });
@@ -528,14 +528,14 @@ internal sealed class AppController
             BackupOutcome.Finished when result.Problems.Count == 0 && result.Recovered == 0 => new HomeState(Look.Done, "Your files are already here", "Everything you picked is already on this PC.", done),
             BackupOutcome.Finished when result.Problems.Count == 0 => new HomeState(Look.Done, $"{Wording.Files(result.Recovered)} brought back", where + kept,
                 done, Directory.Exists(AppPaths.RecoveredFiles) ? open : null),
-            BackupOutcome.Finished => new HomeState(Look.Attention, "Most of your files are back", $"{Wording.Files(result.Problems.Count)} had a problem. {where}{kept}", done, new HomeButton("Try again", () => _ = again())),
-            BackupOutcome.NotEnoughSpace => new HomeState(Look.Attention, "This PC is too full", $"Your files need {Wording.Size(result.BytesNeeded)} but only {Wording.Size(result.BytesFree)} is free on this PC. Nothing was changed.", done, new HomeButton("Try again", () => _ = again())),
+            BackupOutcome.Finished => new HomeState(Look.Attention, "Most of your files are back", $"{Wording.Files(result.Problems.Count)} had a problem. {where}{kept}", done, new HomeButton("Try again", () => again().Forget())),
+            BackupOutcome.NotEnoughSpace => new HomeState(Look.Attention, "This PC is too full", $"Your files need {Wording.Size(result.BytesNeeded)} but only {Wording.Size(result.BytesFree)} is free on this PC. Nothing was changed.", done, new HomeButton("Try again", () => again().Forget())),
             BackupOutcome.DriveUnplugged => new HomeState(Look.Attention, "The drive was unplugged", $"{Wording.Files(result.Recovered)} brought back so far. Plug the drive back in to carry on.", Secondary: new HomeButton("Finish later", () =>
             {
                 _whenDriveReturns = null;
                 finished();
             })),
-            _ => new HomeState(Look.Calm, "Stopped", $"{Wording.Files(result.Recovered)} brought back so far. Your backup is unchanged.", new HomeButton("Carry on", () => _ = again()), done),
+            _ => new HomeState(Look.Calm, "Stopped", $"{Wording.Files(result.Recovered)} brought back so far. Your backup is unchanged.", new HomeButton("Carry on", () => again().Forget()), done),
         } with { Problems = result.Problems });
         Attention?.Invoke();
         if (result.Outcome == BackupOutcome.DriveUnplugged)

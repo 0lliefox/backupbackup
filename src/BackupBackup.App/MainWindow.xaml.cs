@@ -127,16 +127,10 @@ internal sealed partial class MainWindow : Window
         {
             // Closing the window leaves the app running, so it can notice when the drive is plugged in.
             e.Cancel = true;
-            if (_controller.Activity != Activity.None)
+            if (_controller.Activity != Activity.None || !_controller.Settings.IsSetUp)
             {
-                if (!IsAsking)
-                {
-                    _ = _controller.ConfirmStopAsync();
-                }
-            }
-            else if (!_controller.Settings.IsSetUp)
-            {
-                ConfirmLeaveSetup();
+                // A window can't be brought forward while it's being closed, so ask once this is over.
+                Dispatcher.BeginInvoke(AskAboutClosing);
             }
             else
             {
@@ -187,14 +181,18 @@ internal sealed partial class MainWindow : Window
         Tint();
     }
 
-    private async void ConfirmLeaveSetup()
+    private async void AskAboutClosing()
     {
         if (IsAsking)
         {
             return;
         }
 
-        if (await AskAsync(new Question("Leave setup?", "Nothing is being backed up yet. You can finish setting up by opening Backup Backup again.", "Carry on with setup", "Leave")) == "Leave")
+        if (_controller.Activity != Activity.None)
+        {
+            await _controller.ConfirmStopAsync();
+        }
+        else if (!_controller.Settings.IsSetUp && await AskAsync(new Question("Leave setup?", "Nothing is being backed up yet. You can finish setting up by opening Backup Backup again.", "Carry on with setup", "Leave")) == "Leave")
         {
             ReallyClose = true;
             Application.Current.Shutdown();

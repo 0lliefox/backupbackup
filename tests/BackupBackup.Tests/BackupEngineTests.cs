@@ -275,24 +275,68 @@ public sealed class BackupEngineTests : IDisposable
         _folders.Run();
         _folders.Write("letter.txt", "second", Later);
         var away = _folders.Drive + " unplugged";
+        var connected = true;
 
         var result = _folders.Run(TestFolders.Options with
         {
+            IsDriveConnected = () => connected,
             Checkpoint = s =>
             {
                 if (s == step)
                 {
-                    Directory.Move(_folders.Drive, away);
+                    connected = false;
+
+                    // Windows won't move a folder that's in use, so there the files stay put.
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        Directory.Move(_folders.Drive, away);
+                    }
+
                     throw new IOException("The device is not ready.");
                 }
             },
         });
         Assert.Equal(BackupOutcome.DriveUnplugged, result.Outcome);
 
-        Directory.Move(away, _folders.Drive);
+        if (Directory.Exists(away))
+        {
+            Directory.Move(away, _folders.Drive);
+        }
+
         Assert.True(_folders.Run().EverythingSaved);
         Assert.Equal("second", _folders.ReadSaved("letter.txt"));
         Assert.Equal("first", File.ReadAllText(Assert.Single(_folders.Store.OlderVersionsOf("Documents/letter.txt"))));
+    }
+
+    [Theory]
+    [InlineData("copied")]
+    [InlineData("recorded")]
+    [InlineData("old copy set aside")]
+    public void One_file_failing_does_not_stop_the_rest_or_lose_its_old_copy(string step)
+    {
+        _folders.Write("a.txt", "old a");
+        _folders.Write("b.txt", "old b");
+        _folders.Run();
+        _folders.Write("a.txt", "new a", Later);
+        _folders.Write("b.txt", "new b", Later);
+        var failures = 1;
+
+        var result = _folders.Run(TestFolders.Options with
+        {
+            Checkpoint = s =>
+            {
+                if (s == step && failures-- > 0)
+                {
+                    throw new IOException("A one-off fault.");
+                }
+            },
+        });
+
+        Assert.Equal((BackupOutcome.Finished, 1), (result.Outcome, result.FilesSaved));
+        Assert.Equal(ProblemKind.CouldNotSave, Assert.Single(result.Problems).Kind);
+        Assert.Single(new[] { _folders.ReadSaved("a.txt"), _folders.ReadSaved("b.txt") }, text => text.StartsWith("old"));
+        Assert.True(_folders.Run().EverythingSaved);
+        Assert.Equal(("new a", "new b"), (_folders.ReadSaved("a.txt"), _folders.ReadSaved("b.txt")));
     }
 
     [Fact]
@@ -324,6 +368,19 @@ public sealed class BackupEngineTests : IDisposable
         Assert.True(_folders.Run().EverythingSaved);
         Assert.Equal("a file again", _folders.ReadSaved("notes"));
         Assert.Single(Directory.EnumerateFiles(_folders.Store.OlderVersionsFolder, "today.txt", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void Leaves_out_files_that_windows_and_this_app_make_for_themselves()
+    {
+        foreach (var name in new[] { "desktop.ini", "Thumbs.db", "~$letter.docx", "Backup Backup.lnk", "letter.docx" })
+        {
+            _folders.Write(name, name);
+        }
+
+        _folders.Run();
+
+        Assert.Equal("Documents/letter.docx", Assert.Single(_folders.Store.ListFiles()).Key);
     }
 
     [Fact]

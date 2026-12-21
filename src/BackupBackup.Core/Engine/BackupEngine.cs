@@ -55,7 +55,7 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
     private BackupResult RunSteps(IReadOnlyList<BackupSource> sources, Tally tally, IProgress<BackupProgress>? progress, bool saveUnusualChanges, CancellationToken cancel)
     {
         progress?.Report(new BackupProgress(BackupPhase.Checking, 0, 0, 0, 0));
-        if (!store.IsReachable())
+        if (!IsConnected())
         {
             throw new DriveUnpluggedException();
         }
@@ -202,6 +202,8 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException && !IsDriveProblem(e))
         {
+            // Put this file back as it was, so one bad file doesn't stop the rest.
+            saver.SettleUnfinished();
             tally.BytesDone = before;
             return new FileProblem(ProblemKind.CouldNotSave, file.FullPath, file.Program);
         }
@@ -216,7 +218,7 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
         _ => ProblemKind.CouldNotRead,
     };
 
-    private bool IsDriveProblem(Exception e) => e is DriveUnpluggedException || IsFull(e) || !store.IsReachable();
+    private bool IsDriveProblem(Exception e) => e is DriveUnpluggedException || IsFull(e) || !IsConnected();
 
     /// <summary>Turns low-level errors from the drive into ones that say what happened.</summary>
     private T OnDrive<T>(Func<T> action)
@@ -227,7 +229,7 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException && e is not (DriveUnpluggedException or DriveFullException or DriveBusyException))
         {
-            if (!store.IsReachable())
+            if (!IsConnected())
             {
                 throw new DriveUnpluggedException(e);
             }
@@ -243,6 +245,8 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
 
     private static bool IsFull(Exception e) =>
         e is DriveFullException || (e is IOException && (OperatingSystem.IsWindows() ? ErrorCode(e) is WindowsDiskFull or WindowsHandleDiskFull : ErrorCode(e) == UnixDiskFull));
+
+    private bool IsConnected() => options.IsDriveConnected?.Invoke() ?? store.IsReachable();
 
     private static int ErrorCode(Exception e) => e.HResult & 0xFFFF;
 

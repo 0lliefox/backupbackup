@@ -31,7 +31,7 @@ internal sealed class ProgramList : StackPanel
             Children.Add(box);
             if (!program.Program.OnByDefault)
             {
-                _ = ShowSizeAsync(program, what);
+                ShowSizeAsync(program, what).Forget();
             }
         }
     }
