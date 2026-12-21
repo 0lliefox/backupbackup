@@ -55,6 +55,9 @@ public enum BackupPhase
     Checking,
     Saving,
     Finishing,
+
+    /// <summary>Reading saved files back to make sure the drive still holds them correctly.</summary>
+    Verifying,
 }
 
 public sealed record BackupProgress(BackupPhase Phase, int FilesDone, int FilesTotal, long BytesDone, long BytesTotal);
@@ -77,11 +80,13 @@ public sealed record BackupResult(
     long BytesFree = 0,
     long OlderVersionsSize = 0,
     int FilesReplaced = 0,
-    IReadOnlyList<FileProblem>? Problems = null)
+    IReadOnlyList<FileProblem>? Problems = null,
+    int FilesVerified = 0,
+    int FilesRepaired = 0)
 {
     public IReadOnlyList<FileProblem> Problems { get; init; } = Problems ?? [];
 
-    public bool EverythingSaved => Outcome == BackupOutcome.Finished && Problems.Count == 0;
+    public bool EverythingSaved => Outcome == BackupOutcome.Finished && Problems.Count == 0 && FilesRepaired == 0;
 }
 
 /// <summary>Everything the engine needs to know about the computer. Tests replace these with stand-ins.</summary>
@@ -104,6 +109,9 @@ public sealed record EngineOptions
     public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(3);
 
     public int VersionsToKeep { get; init; } = 5;
+
+    /// <summary>How often every saved file is read back and checked. Zero turns the check off.</summary>
+    public TimeSpan CheckEvery { get; init; } = TimeSpan.FromDays(30);
 
     public long SpaceToLeaveFree { get; init; } = 200L * 1024 * 1024;
 

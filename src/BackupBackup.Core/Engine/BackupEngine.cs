@@ -31,11 +31,12 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
-            return tally.Result(BackupOutcome.Stopped);
+            // Stopping the check doesn't undo the backup, and the check carries on next time.
+            return tally.Result(tally.Saved ? BackupOutcome.Finished : BackupOutcome.Stopped);
         }
         catch (DriveUnpluggedException)
         {
-            return tally.Result(BackupOutcome.DriveUnplugged);
+            return tally.Result(tally.Saved ? BackupOutcome.Finished : BackupOutcome.DriveUnplugged);
         }
         catch (DriveBusyException)
         {
@@ -136,6 +137,27 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
 
         Report(BackupPhase.Finishing);
         index.Compact();
+        tally.Saved = true;
+
+        var check = new BackupCheck(store, index, options);
+        if (check.IsDue(options.Now().ToUniversalTime()))
+        {
+            var byKey = files.ToDictionary(f => f.Key, PathNames.Comparer);
+            var (verified, repaired, damaged) = check.Run(
+                byKey,
+                file => TrySave(saver, file, new Tally(), replaced, () => { }, cancel) is null,
+                (done, total) =>
+                {
+                    tally.FilesVerified = done;
+                    progress?.Report(new BackupProgress(BackupPhase.Verifying, done, total, 0, 0));
+                },
+                cancel);
+            tally.FilesVerified = verified;
+            tally.FilesRepaired = repaired;
+            tally.Problems.AddRange(damaged);
+            index.Compact();
+        }
+
         return tally.Result(BackupOutcome.Finished);
     }
 
@@ -264,6 +286,14 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
 
         public List<FileProblem> Problems { get; } = [];
 
-        public BackupResult Result(BackupOutcome outcome) => new(outcome, FilesSaved, FilesToSave, FilesReplaced: FilesReplaced, Problems: Problems.ToList());
+        /// <summary>Everything was saved, and only the check of older files was still going.</summary>
+        public bool Saved { get; set; }
+
+        public int FilesVerified { get; set; }
+
+        public int FilesRepaired { get; set; }
+
+        public BackupResult Result(BackupOutcome outcome) =>
+            new(outcome, FilesSaved, FilesToSave, FilesReplaced: FilesReplaced, Problems: Problems.ToList(), FilesVerified: FilesVerified, FilesRepaired: FilesRepaired);
     }
 }

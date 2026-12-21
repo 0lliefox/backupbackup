@@ -20,6 +20,12 @@ public static class Wording
         BackupOutcome.Finished when result.EverythingSaved => new(
             "Everything is backed up",
             $"{(result.FilesSaved == 0 ? "Nothing had changed since last time." : $"{Files(result.FilesSaved)} saved.")} Remove the drive safely before you unplug it."),
+        BackupOutcome.Finished when result.Problems.Count == 0 => new(
+            "Everything is backed up, but the drive needs watching",
+            $"A regular check found {Files(result.FilesRepaired)} on the drive had been damaged, so {(result.FilesRepaired == 1 ? "it was" : "they were")} saved again from this PC. If this happens again, the drive may be wearing out."),
+        BackupOutcome.Finished when result.Problems.Any(p => p.Kind == ProblemKind.Damaged) => new(
+            "Some saved files are damaged",
+            "A regular check found files on the drive that can no longer be read properly, and this PC doesn't have the same files to save again. The drive may be wearing out, so ask someone to look at it soon."),
         BackupOutcome.Finished => new(
             "Nearly everything is backed up",
             $"{Files(result.Problems.Count)} couldn't be saved this time. Your other files are safe on the drive."),
@@ -49,7 +55,7 @@ public static class Wording
 
     public static Message ForProblem(ProblemKind kind, string? program = null) => kind switch
     {
-        ProblemKind.FolderMissing => new("A folder can't be found", "It may have been moved or renamed. What was saved before is still on the drive. Choose Change folders to pick it again."),
+        ProblemKind.FolderMissing => new("A folder can't be found", "It may have been moved or renamed. What was saved before is still on the drive. Open Settings to choose it again."),
         ProblemKind.ProgramOpen => new($"{program ?? "A program"} is open", $"Close {program ?? "the program"}, then try again to save these files."),
         ProblemKind.InUse => new("In use by another program", "Close any programs using these files, then try again."),
         ProblemKind.KeptChanging => new("Still being changed", "Something was writing to these files. Close it, then try again."),

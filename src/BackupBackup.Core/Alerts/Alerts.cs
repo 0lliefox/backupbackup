@@ -17,6 +17,7 @@ public enum AlertKind
     FilesNotSaved,
     RecoveryFailed,
     Overdue,
+    DriveDamaged,
 }
 
 /// <summary>
@@ -45,6 +46,8 @@ public sealed record Alert(AlertKind Kind, string Code, int Saved, int Total, IR
                 new(AlertKind.BackupFailed, result.Outcome.ToString(), result.FilesSaved, result.FilesToSave, counts, null, now),
 
             // Open programs and files in use sort themselves out next time.
+            BackupOutcome.Finished when result.FilesRepaired > 0 || result.Problems.Any(p => p.Kind == ProblemKind.Damaged) =>
+                new(AlertKind.DriveDamaged, "Damaged", result.FilesRepaired, result.FilesVerified, counts, null, now),
             BackupOutcome.Finished when result.Problems.Any(p => p.Kind is not (ProblemKind.ProgramOpen or ProblemKind.InUse or ProblemKind.KeptChanging or ProblemKind.OnlineOnly)) =>
                 new(AlertKind.FilesNotSaved, "Finished", result.FilesSaved, result.FilesToSave, counts, null, now),
             _ => null,
@@ -60,6 +63,7 @@ public sealed record Alert(AlertKind Kind, string Code, int Saved, int Total, IR
             AlertKind.BackupFailed => "A backup couldn't finish.",
             AlertKind.FilesNotSaved => "A backup finished, but some files weren't saved.",
             AlertKind.RecoveryFailed => "Getting files back didn't work.",
+            AlertKind.DriveDamaged => $"The backup drive may be wearing out. A check found damaged files and saved {Saved} again.",
             _ => $"No backup for {Days} days.",
         });
         if (Kind is not (AlertKind.Test or AlertKind.Overdue))
@@ -67,7 +71,7 @@ public sealed record Alert(AlertKind Kind, string Code, int Saved, int Total, IR
             text.Append($"\nCode: {Code}");
         }
 
-        if (Total > 0)
+        if (Total > 0 && Kind != AlertKind.DriveDamaged)
         {
             text.Append($"\nSaved {Saved} of {Total} files");
         }
