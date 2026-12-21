@@ -145,7 +145,22 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
             var byKey = files.ToDictionary(f => f.Key, PathNames.Comparer);
             var (verified, repaired, damaged) = check.Run(
                 byKey,
-                file => TrySave(saver, file, new Tally(), replaced, () => { }, cancel) is null,
+                file =>
+                {
+                    if (TrySave(saver, file, new Tally(), replaced, () => { }, cancel) is not null)
+                    {
+                        return false;
+                    }
+
+                    // The damaged copy was set aside as an older version. It's no use to anyone, so it goes
+                    // now that a good copy is safely in its place.
+                    if (store.OlderVersionsOf(file.Key).FirstOrDefault() is { } damaged)
+                    {
+                        File.Delete(damaged);
+                    }
+
+                    return true;
+                },
                 (done, total) =>
                 {
                     tally.FilesVerified = done;

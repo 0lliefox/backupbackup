@@ -56,6 +56,7 @@ public sealed class BackupCheckTests : IDisposable
         Assert.Empty(result.Problems);
         Assert.False(result.EverythingSaved);
         Assert.Equal("beach", _folders.ReadSaved("photo.jpg"));
+        Assert.Empty(_folders.Store.OlderVersionsOf("Documents/photo.jpg"));
         Assert.Contains("saved again", Wording.ForOutcome(result).Detail);
         Assert.Equal(0, RunAt(DateTime.UtcNow.AddDays(32)).FilesVerified);
     }
@@ -73,6 +74,21 @@ public sealed class BackupCheckTests : IDisposable
         Assert.Equal(ProblemKind.Damaged, Assert.Single(result.Problems).Kind);
         Assert.True(File.Exists(_folders.Store.PathFor("Documents/photo.jpg")));
         Assert.Equal("Some saved files are damaged", Wording.ForOutcome(result).Title);
+    }
+
+    [Fact]
+    public void Repairing_keeps_the_genuine_older_versions()
+    {
+        _folders.Write("photo.jpg", "first");
+        _folders.Run(Options);
+        _folders.Write("photo.jpg", "second", new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc));
+        _folders.Run(Options);
+        Damage("photo.jpg");
+
+        Assert.Equal(1, RunAt(DateTime.UtcNow.AddDays(31)).FilesRepaired);
+
+        Assert.Equal("second", _folders.ReadSaved("photo.jpg"));
+        Assert.Equal("first", File.ReadAllText(Assert.Single(_folders.Store.OlderVersionsOf("Documents/photo.jpg"))));
     }
 
     [Fact]
