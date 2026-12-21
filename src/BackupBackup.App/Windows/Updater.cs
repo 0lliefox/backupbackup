@@ -57,6 +57,8 @@ internal sealed class Updater
     {
         if (_ready is { } update)
         {
+            // Stopping to update isn't a failed start.
+            StartedWell();
             _manager.ApplyUpdatesAndRestart(update, arguments);
         }
     }
