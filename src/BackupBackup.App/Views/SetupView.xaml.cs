@@ -181,11 +181,13 @@ internal sealed partial class SetupView : UserControl, IDisposable
         _again = new PasswordBox();
         AutomationProperties.SetName(_password, "Password");
         AutomationProperties.SetName(_again, "Password again");
+        var warning = Paragraph("If you lose both the password and the recovery code on the next page, nobody can open the backup. File names can still be seen.");
+        warning.Margin = new Thickness(0, 0, 0, 4);
+        fields.Children.Add(warning);
         fields.Children.Add(Label("Password"));
         fields.Children.Add(_password);
         fields.Children.Add(Label("Password again"));
         fields.Children.Add(_again);
-        fields.Children.Add(Paragraph("The names of your files can still be seen, only their contents are hidden. If the password and the recovery code are both lost, nobody can open the backup."));
 
         void Pick(bool use)
         {
