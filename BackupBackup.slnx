@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/BackupBackup.App/BackupBackup.App.csproj" />
     <Project Path="src/BackupBackup.Core/BackupBackup.Core.csproj" />
   </Folder>
   <Folder Name="/tests/">
