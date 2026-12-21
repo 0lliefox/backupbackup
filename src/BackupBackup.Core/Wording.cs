@@ -25,12 +25,12 @@ public static class Wording
             $"{Files(result.Problems.Count)} couldn't be saved this time. Your other files are safe on the drive."),
         BackupOutcome.Stopped => new(
             "Backup stopped",
-            $"The {Files(result.FilesSaved)} saved so far {(result.FilesSaved == 1 ? "is" : "are")} safe. Start again whenever you like and it will carry on from there."),
+            $"{SavedSoFar(result.FilesSaved)} Start again whenever you like and it will carry on from there."),
         BackupOutcome.DriveUnplugged => new(
             "The drive was unplugged",
             result.FilesSaved == 0
                 ? "Your files are safe on this PC. Plug the drive back in to carry on."
-                : $"The {Files(result.FilesSaved)} saved so far {(result.FilesSaved == 1 ? "is" : "are")} safe. Plug the drive back in to carry on."),
+                : $"{SavedSoFar(result.FilesSaved)} Plug the drive back in to carry on."),
         BackupOutcome.NotEnoughSpace => new(
             "The drive is too full",
             $"This backup needs {Size(result.BytesNeeded)} but only {Size(result.BytesFree)} is free. What's already on the drive is safe."),
@@ -70,6 +70,13 @@ public static class Wording
         FolderProblem.BelongsToWindows => "That folder belongs to Windows. Choose one with your own files in it.",
         FolderProblem.ProgramData => "That folder holds programs' working files as well as yours. Choose a folder inside it, such as Documents or Pictures.",
         _ => "That folder is already being backed up.",
+    };
+
+    private static string SavedSoFar(int count) => count switch
+    {
+        0 => "No files had been copied yet.",
+        1 => "The file saved so far is safe.",
+        _ => $"The {Files(count)} saved so far are safe.",
     };
 
     public static string Files(int count) => count == 1 ? "1 file" : $"{count.ToString("N0", English)} files";

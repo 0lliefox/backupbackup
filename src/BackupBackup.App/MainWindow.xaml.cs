@@ -36,6 +36,7 @@ internal sealed partial class MainWindow : Window
         controller.ChangeFolders = () => Show(new FoldersView(controller, ShowHome));
         controller.ShowRecovery = () => Show(new RecoverView(controller, ShowHome));
         controller.StateChanged += OnStateChanged;
+        controller.StopQuestionOutdated += () => Answer(null);
 
         // Windows sends a burst of messages when a drive arrives, so wait for them to settle.
         _settle = new DispatcherTimer(TimeSpan.FromMilliseconds(700), DispatcherPriority.Background, (_, _) =>

@@ -58,6 +58,7 @@ internal sealed class AppController
     private bool _looking;
     private bool _lookAgain;
     private bool _removed;
+    private bool _askingToStop;
     private string? _askedAboutSerial;
     private DateTime _lastUpdateCheck = DateTime.MinValue;
 
@@ -84,6 +85,9 @@ internal sealed class AppController
     public event Action<string, string>? Notice;
 
     public Func<Question, Task<string?>> Ask { get; set; } = _ => Task.FromResult<string?>(null);
+
+    /// <summary>The question about stopping no longer makes sense, because the work has finished.</summary>
+    public event Action? StopQuestionOutdated;
 
     public Action ChangeFolders { get; set; } = () => { };
 
@@ -341,12 +345,14 @@ internal sealed class AppController
     public async Task<bool> ConfirmStopAsync()
     {
         var recovering = Activity == Activity.Recovering;
+        _askingToStop = true;
         var answer = await Ask(new Question(
             recovering ? "Still getting your files back" : "Still saving your files",
             recovering
                 ? "If you stop now, the files brought back so far will stay on this PC, and you can carry on later."
                 : "If you stop now, the files saved so far will be safe, but the rest won't be backed up until next time.",
             "Keep going", "Stop safely"));
+        _askingToStop = false;
         if (answer == "Stop safely")
         {
             Stop();
@@ -652,6 +658,10 @@ internal sealed class AppController
         Activity = Activity.None;
         _stop?.Dispose();
         _stop = null;
+        if (_askingToStop)
+        {
+            StopQuestionOutdated?.Invoke();
+        }
     }
 
     private void ShowProgress()

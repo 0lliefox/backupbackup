@@ -42,7 +42,7 @@ internal sealed class Updater
         catch (Exception e)
         {
             // Offline, GitHub unavailable, or a damaged download. Tomorrow's check will try again.
-            Log.Write("Couldn't check for updates", e);
+            Log.Write($"Couldn't check for updates: {e.Message}");
         }
         finally
         {
