@@ -9,7 +9,7 @@
         <DockPanel LastChildFill="True">
             <StackPanel x:Name="Links" DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,22">
                 <Button Style="{StaticResource HomeTextButton}" Content="Get files back" Click="OnGetFilesBack" Margin="0,0,28,0" />
-                <Button Style="{StaticResource HomeTextButton}" Content="Change folders" Click="OnChangeFolders" />
+                <Button Style="{StaticResource HomeTextButton}" Content="Settings" Click="OnSettings" />
             </StackPanel>
 
             <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">

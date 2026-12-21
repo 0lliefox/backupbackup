@@ -142,13 +142,7 @@ internal sealed partial class HomeView : UserControl
 
     private void OnGetFilesBack(object sender, RoutedEventArgs e) => GetFilesBack?.Invoke();
 
-    private void OnChangeFolders(object sender, RoutedEventArgs e) => _controller.ChangeFolders();
+    private void OnSettings(object sender, RoutedEventArgs e) => _controller.OpenSettings();
 
-    private async void OnReport(object sender, RoutedEventArgs e)
-    {
-        var path = ProblemReport.Save();
-        await _controller.Ask(path is null
-            ? new Question("Couldn't save the report", "There may not be enough room on this PC.", "OK")
-            : new Question("Report saved to your Desktop", $"It's called \"{Path.GetFileName(path)}\". Send it to whoever helps you with this PC. It includes the names of files that had problems.", "OK"));
-    }
+    private async void OnReport(object sender, RoutedEventArgs e) => await _controller.SaveProblemReportAsync();
 }

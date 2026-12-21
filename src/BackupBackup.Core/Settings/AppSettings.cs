@@ -33,6 +33,11 @@ public sealed record AppSettings
 
     public bool PlaySounds { get; init; } = true;
 
+    public bool StartWithWindows { get; init; } = true;
+
+    /// <summary>The locked copies of the backup's key, kept so a new drive can use the same password and recovery code.</summary>
+    public BackupBackup.Core.Security.BackupLock? Lock { get; init; }
+
     public DateTime? LastBackupUtc { get; init; }
 
     /// <summary>Set while a backup runs. Still set at startup means the last one was cut short.</summary>

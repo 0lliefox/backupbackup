@@ -46,7 +46,7 @@ internal sealed class App : Application
         }
 
         _controller.Start();
-        Computer.StartWithWindows(true);
+        Computer.StartWithWindows(_controller.Settings.StartWithWindows);
         Computer.RestartAfterCrash();
 
         // Still running after a while means this version starts properly.

@@ -5,7 +5,11 @@ namespace BackupBackup.Core.Engine;
 
 /// <summary>How far the regular check of a backup has got. Kept on the drive with the backup.</summary>
 /// <param name="Cursor">The last file checked in the current round, or null at the start of a round.</param>
-public sealed record CheckProgress(DateTime LastRoundUtc, string? Cursor);
+public sealed record CheckProgress(DateTime LastRoundUtc, string? Cursor)
+{
+    /// <summary>When the last full check of a backup finished.</summary>
+    public static DateTime LastFinishedUtc(BackupStore store) => new BackupCheck(store, null!, new EngineOptions()).Load().LastRoundUtc;
+}
 
 /// <summary>
 /// Reads saved files back and compares them with the checksum taken when they were saved, so a failing drive

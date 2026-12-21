@@ -89,13 +89,64 @@ internal sealed class AppController
     /// <summary>The question about stopping no longer makes sense, because the work has finished.</summary>
     public event Action? StopQuestionOutdated;
 
-    public Action ChangeFolders { get; set; } = () => { };
+    public Action OpenSettings { get; set; } = () => { };
 
     public Action ShowRecovery { get; set; } = () => { };
 
     public Func<bool> IsWindowOpen { get; set; } = () => true;
 
     public Updater Updater { get; } = new();
+
+    /// <summary>Whether this person's backup uses a password, even when its drive isn't plugged in.</summary>
+    public bool UsesPassword => Settings.Lock is not null || Settings.ProtectedKey is not null;
+
+    /// <summary>
+    /// Moves the backup to another drive. The old drive is left exactly as it is. A password-protected backup keeps
+    /// the same password and recovery code. Returns false if it couldn't, for example because the password wasn't given.
+    /// </summary>
+    public async Task<bool> SwitchDriveAsync(BackupDrive drive)
+    {
+        if (Activity != Activity.None)
+        {
+            return false;
+        }
+
+        var mine = drive.Backups.FirstOrDefault(b => b.Info.OwnerId == Settings.OwnerId);
+        var key = Computer.Unprotect(Settings.ProtectedKey);
+        BackupStore store;
+        if (mine is not null)
+        {
+            // This drive already has a backup of this PC, for example one used before. Carry on with it.
+            // It only needs asking for its password if it was locked with a different one.
+            if (mine.Info.Lock is { } existing && (key is null || !IsSameLock(existing, Settings.Lock)))
+            {
+                key = await AskForKeyAsync(existing);
+                if (key is null)
+                {
+                    return false;
+                }
+            }
+
+            store = mine;
+        }
+        else
+        {
+            if (UsesPassword && (Settings.Lock is null || key is null))
+            {
+                Show(new HomeState(Look.Attention, "The password is needed", "Plug in your current backup drive too, so the new drive can use the same password."));
+                return false;
+            }
+
+            store = await Task.Run(() => BackupStore.Create(drive.Root, Settings.OwnerId, Environment.MachineName, Environment.UserName, Settings.Lock));
+        }
+
+        Log.Write($"Backup moved to {drive.Name}");
+        FinishSetup(drive, store, store.IsLocked ? key : null);
+        return true;
+    }
+
+    private static bool IsSameLock(BackupBackup.Core.Security.BackupLock a, BackupBackup.Core.Security.BackupLock? b) =>
+        b is not null && a.Password.Salt.AsSpan().SequenceEqual(b.Password.Salt);
 
     public HomeState State { get; private set; }
 
@@ -128,8 +179,10 @@ internal sealed class AppController
             DriveName = drive.Name,
             DriveSerial = drive.Serial,
             ProtectedKey = key is null ? null : Computer.Protect(key),
-            SetUpUtc = DateTime.UtcNow,
+            Lock = store.Info.Lock,
+            SetUpUtc = s.SetUpUtc ?? DateTime.UtcNow,
             LastBackupUtc = null,
+            BackupRunning = false,
         });
         _drive = drive with { Backups = BackupStore.FindAll(drive.Root) };
         BackUpAsync().Forget();
@@ -157,6 +210,14 @@ internal sealed class AppController
     {
         await _alerts.AddAsync(Alert.ForTest(DateTime.UtcNow));
         return await _alerts.SendWaitingAsync();
+    }
+
+    public async Task SaveProblemReportAsync()
+    {
+        var path = await Task.Run(ProblemReport.Save);
+        await Ask(path is null
+            ? new Question("Couldn't save the report", "There may not be enough room on this PC.", "OK")
+            : new Question("Report saved to your Desktop", $"It's called \"{Path.GetFileName(path)}\". Send it to whoever helps you with this PC. It includes the names of files that had problems.", "OK"));
     }
 
     /// <summary>Tells the person about an unexpected error on screen, and reports it.</summary>
@@ -423,6 +484,11 @@ internal sealed class AppController
 
         var arrived = _drive is null;
         _drive = match;
+        if (Settings.Lock is null && FindStore(match)?.Info.Lock is { } found)
+        {
+            _settings.Update(st => st with { Lock = found });
+        }
+
         _removed = false;
         if (arrived && Activity == Activity.None)
         {
@@ -502,6 +568,7 @@ internal sealed class AppController
         var state = result.Outcome switch
         {
             BackupOutcome.Finished when result.EverythingSaved => new HomeState(Look.Done, words.Title, words.Detail, RemoveButton),
+            BackupOutcome.Finished when result.Problems.Count == 0 => new HomeState(Look.Attention, words.Title, words.Detail, RemoveButton),
             BackupOutcome.Finished => new HomeState(Look.Attention, words.Title, words.Detail, BackUpButton("Try again"), RemoveButton),
             BackupOutcome.Stopped => new HomeState(Look.Calm, words.Title, words.Detail, BackUpButton("Carry on"), RemoveButton),
             BackupOutcome.DriveUnplugged => new HomeState(Look.Attention, words.Title, words.Detail, Secondary: new HomeButton("Finish later", () =>
@@ -512,7 +579,7 @@ internal sealed class AppController
             BackupOutcome.NotEnoughSpace => new HomeState(Look.Attention, words.Title,
                 words.Detail + (result.OlderVersionsSize > 0 ? $" Older versions of your files take up {Wording.Size(result.OlderVersionsSize)} and can be cleared." : " You could back up fewer folders, or use a bigger drive."),
                 result.OlderVersionsSize > 0 ? new HomeButton("Clear older versions", () => ClearOlderVersionsAsync(result.OlderVersionsSize).Forget()) : BackUpButton("Try again"),
-                new HomeButton("Change folders", () => ChangeFolders())),
+                new HomeButton("Back up less", () => OpenSettings())),
             BackupOutcome.ManyFilesChanged => new HomeState(Look.Attention, words.Title, words.Detail,
                 new HomeButton("Don't save yet", () => Show(new HomeState(Look.Calm, "Nothing was saved", "Your earlier backup is untouched. Ask someone to look at your files before backing up again.", BackUpButton()))),
                 new HomeButton("Save them anyway", () => BackUpAsync(saveUnusualChanges: true).Forget())),
@@ -706,6 +773,17 @@ internal sealed class AppController
         if (_stop?.IsCancellationRequested == true)
         {
             Show(State with { Title = "Stopping safely", Detail = "Finishing the current file.", Secondary = null });
+        }
+        else if (latest.Phase == BackupPhase.Verifying)
+        {
+            // Everything is already saved by now, so stopping here loses nothing.
+            Show(State with
+            {
+                Title = "Checking your backup",
+                Detail = $"Your files are saved. Now making sure the drive can still read them, which happens once a month. {latest.FilesDone:N0} of {Wording.Files(latest.FilesTotal)} checked.",
+                Fraction = latest.FilesTotal == 0 ? 1 : (double)latest.FilesDone / latest.FilesTotal,
+                Secondary = new HomeButton("Stop checking", Stop),
+            });
         }
         else if (latest.Phase == BackupPhase.Checking)
         {

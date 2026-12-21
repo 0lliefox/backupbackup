@@ -1,0 +1,49 @@
+<UserControl x:Class="BackupBackup.App.Views.SettingsView" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{DynamicResource Paper}">
+    <UserControl.Resources>
+        <Style x:Key="Section" TargetType="TextBlock" BasedOn="{StaticResource Heading}">
+            <Setter Property="Margin" Value="0,36,0,8" />
+        </Style>
+    </UserControl.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Padding="44,16,44,24">
+            <Button Style="{StaticResource MainButton}" Content="Done" HorizontalAlignment="Left" Click="OnDone" />
+        </Border>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+            <StackPanel Margin="44,36,44,12" MaxWidth="700" HorizontalAlignment="Left">
+                <TextBlock Style="{StaticResource Title}" Text="Settings" />
+
+                <TextBlock Style="{StaticResource Heading}" Text="What to back up" Margin="0,8,0,8" />
+                <TextBlock Style="{StaticResource Body}" Text="Ticked folders are saved each time you back up." Margin="0,0,0,10" />
+                <ContentControl x:Name="Folders" Focusable="False" />
+                <ContentControl x:Name="Programs" Focusable="False" Margin="0,14,0,0" />
+
+                <TextBlock Style="{StaticResource Section}" Text="Backup drive" />
+                <TextBlock x:Name="DriveText" Style="{StaticResource Body}" />
+                <Button Style="{StaticResource OtherButton}" Content="Use a different drive" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnChangeDrive" />
+
+                <TextBlock Style="{StaticResource Section}" Text="Checking your backup" />
+                <TextBlock x:Name="CheckText" Style="{StaticResource Body}" />
+
+                <TextBlock Style="{StaticResource Section}" Text="Sounds" />
+                <CheckBox x:Name="PlaySounds" Content="Play a sound when a backup finishes or needs attention" />
+
+                <TextBlock Style="{StaticResource Section}" Text="Starting with Windows" />
+                <CheckBox x:Name="StartWithWindows" Content="Start Backup Backup when this PC starts (recommended)" />
+
+                <TextBlock Style="{StaticResource Section}" Text="Help from someone else" />
+                <ContentControl x:Name="Support" Focusable="False" />
+
+                <TextBlock Style="{StaticResource Section}" Text="Updates and help" />
+                <TextBlock x:Name="VersionText" Style="{StaticResource Body}" AutomationProperties.LiveSetting="Polite" />
+                <WrapPanel Margin="0,12,0,12">
+                    <Button x:Name="CheckUpdates" Style="{StaticResource OtherButton}" Content="Check for updates" Margin="0,0,12,8" Click="OnCheckUpdates" />
+                    <Button x:Name="InstallUpdate" Style="{StaticResource MainButton}" Content="Install it now" Margin="0,0,12,8" Visibility="Collapsed" Click="OnInstallUpdate" />
+                    <Button Style="{StaticResource OtherButton}" Content="Save a problem report" Margin="0,0,0,8" Click="OnReport" />
+                </WrapPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

@@ -37,7 +37,7 @@ internal sealed partial class MainWindow : Window
         _home = new HomeView(controller);
         _home.GetFilesBack += () => controller.ShowRecovery();
         controller.Ask = AskAsync;
-        controller.ChangeFolders = () => Show(new FoldersView(controller, ShowHome));
+        controller.OpenSettings = ShowSettings;
         controller.ShowRecovery = () => Show(new RecoverView(controller, ShowHome));
         controller.StateChanged += OnStateChanged;
         controller.StopQuestionOutdated += () => Answer(null);
@@ -161,6 +161,8 @@ internal sealed partial class MainWindow : Window
 
         base.OnPreviewKeyDown(e);
     }
+
+    private void ShowSettings() => Show(new SettingsView(_controller, ShowHome, () => Show(new ChangeDriveView(_controller, ShowSettings, ShowHome))));
 
     private void ShowSetup() => Show(new SetupView(_controller, ShowHome));
 

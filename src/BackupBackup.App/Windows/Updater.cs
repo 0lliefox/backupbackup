@@ -21,12 +21,21 @@ internal sealed class Updater
 
     public bool IsReady => _ready is not null;
 
+    public bool IsInstalled => _manager.IsInstalled;
+
+    public string? ReadyVersion => _ready?.TargetFullRelease.Version.ToString();
+
     /// <summary>Looks for a newer version and downloads it. Returns whether one is ready to install.</summary>
     public async Task<bool> PrepareAsync(CancellationToken cancel = default)
     {
         if (!_manager.IsInstalled)
         {
             return false;
+        }
+
+        if (IsReady)
+        {
+            return true;
         }
 
         await _gate.WaitAsync(cancel);
