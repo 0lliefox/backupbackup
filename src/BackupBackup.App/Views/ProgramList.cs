@@ -27,7 +27,7 @@ internal sealed class ProgramList : StackPanel
             words.Children.Add(what);
             var box = new CheckBox { Content = words, IsChecked = settings.Includes(program.Program), Margin = new Thickness(0, 2, 0, 2) };
             AutomationProperties.SetName(box, $"{program.Program.Name}. {program.Program.What}");
-            box.Click += (_, _) => Toggle(program.Program, box.IsChecked == true);
+            box.WhenToggled(ticked => Toggle(program.Program, ticked));
             Children.Add(box);
             if (!program.Program.OnByDefault)
             {

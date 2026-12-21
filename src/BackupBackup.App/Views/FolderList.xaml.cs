@@ -15,6 +15,7 @@ internal sealed partial class FolderList : UserControl
     private readonly AppController _controller;
     private readonly bool _warn;
     private List<ChosenFolder> _folders;
+    private bool _putting;
 
     /// <param name="warn">Whether to confirm removals. Not needed during setup, when nothing has been saved yet.</param>
     public FolderList(AppController controller, IEnumerable<ChosenFolder> folders, bool warn)
@@ -51,17 +52,31 @@ internal sealed partial class FolderList : UserControl
 
             var box = new CheckBox { Content = words, IsChecked = _folders.Any(f => IsSame(f, folder)), Margin = new Thickness(0, 2, 0, 2) };
             AutomationProperties.SetName(box, folder.KnownFolder ?? path);
-            box.Click += async (_, _) => await ToggleAsync(folder, box);
+            box.WhenToggled(ticked =>
+            {
+                if (!_putting)
+                {
+                    ToggleAsync(folder, box, ticked).Forget();
+                }
+            });
             Rows.Children.Add(box);
         }
     }
 
     private static bool IsSame(ChosenFolder a, ChosenFolder b) => a.KnownFolder is null ? b.KnownFolder is null && a.Path == b.Path : a.KnownFolder == b.KnownFolder;
 
-    private async Task ToggleAsync(ChosenFolder folder, CheckBox box)
+    /// <summary>Sets a tick without treating it as something the person did.</summary>
+    private void Put(CheckBox box, bool ticked)
+    {
+        _putting = true;
+        box.IsChecked = ticked;
+        _putting = false;
+    }
+
+    private async Task ToggleAsync(ChosenFolder folder, CheckBox box, bool ticked)
     {
         Problem.Visibility = Visibility.Collapsed;
-        if (box.IsChecked == true)
+        if (ticked)
         {
             _folders.Add(folder with { DriveFolder = _folders.Any(f => f.DriveFolder.Equals(folder.DriveFolder, StringComparison.OrdinalIgnoreCase)) ? AppSettings.UniqueDriveFolder(folder.DriveFolder, _folders) : folder.DriveFolder });
             Changed?.Invoke();
@@ -70,7 +85,7 @@ internal sealed partial class FolderList : UserControl
 
         if (_folders.Count == 1)
         {
-            box.IsChecked = true;
+            Put(box, true);
             ShowProblem("Keep at least one folder ticked, or nothing will be backed up.");
             return;
         }
@@ -78,14 +93,14 @@ internal sealed partial class FolderList : UserControl
         if (_warn)
         {
             var name = folder.KnownFolder ?? Path.GetFileName(Computer.PathOf(folder).TrimEnd('\\'));
-            box.IsChecked = true;
+            Put(box, true);
             var stop = $"Stop backing up {name}";
             if (await _controller.Ask(new Question($"Stop backing up {name}?", $"New and changed files in {name} won't be saved any more. Copies already on the drive will stay there.", "Keep backing it up", stop)) != stop)
             {
                 return;
             }
 
-            box.IsChecked = false;
+            Put(box, false);
         }
 
         _folders = _folders.Where(f => !IsSame(f, folder)).ToList();

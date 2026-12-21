@@ -79,6 +79,20 @@ public sealed class BackupEngineTests : IDisposable
         Assert.Equal(["version 2", "version 1", "version 0"], _folders.Store.OlderVersionsOf("Documents/letter.txt").Select(File.ReadAllText));
     }
 
+    [Theory]
+    [InlineData("letter.docx")]
+    [InlineData("no extension")]
+    [InlineData("photo (1).tar.gz")]
+    public void Older_version_names_lead_back_to_the_file(string name)
+    {
+        var at = new DateTime(2026, 3, 1, 14, 5, 9);
+
+        Assert.Equal((name, at), PathNames.ReadVersionName(PathNames.VersionName(name, at)));
+        Assert.Equal((name, at), PathNames.ReadVersionName(PathNames.VersionName(name, at, attempt: 2)));
+        Assert.True(PathNames.IsVersionOf(PathNames.VersionName(name, at), name));
+        Assert.Null(PathNames.ReadVersionName(name));
+    }
+
     [Fact]
     public void Keeps_the_copy_of_a_file_deleted_from_the_pc()
     {

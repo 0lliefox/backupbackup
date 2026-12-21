@@ -17,7 +17,7 @@
             <TextBlock DockPanel.Dock="Top" FontSize="16" Text="Search by file name" Margin="0,0,0,6" />
             <TextBox x:Name="Search" DockPanel.Dock="Top" TextChanged="OnSearch" AutomationProperties.Name="Search by file name" />
             <DockPanel DockPanel.Dock="Top" Margin="0,10,0,6">
-                <CheckBox x:Name="Older" DockPanel.Dock="Right" Content="Show older versions" Click="OnOlder" />
+                <CheckBox x:Name="Older" DockPanel.Dock="Right" Content="Show older versions" />
                 <Button x:Name="Up" DockPanel.Dock="Left" Style="{StaticResource TextButton}" Content="Up one folder" Margin="-6,0,14,0" Click="OnUp" />
                 <TextBlock x:Name="Where" FontSize="17" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
             </DockPanel>

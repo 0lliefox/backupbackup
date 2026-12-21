@@ -83,6 +83,15 @@ public static partial class PathNames
         return versionName[(stem.Length + 2)..(versionName.Length - extension.Length - 1)];
     }
 
+    /// <summary>Works out which file an older version belongs to and when it was replaced. Returns null for any other name.</summary>
+    public static (string FileName, DateTime ReplacedAt)? ReadVersionName(string versionName)
+    {
+        var match = VersionInName().Match(versionName);
+        return match.Success && DateTime.TryParseExact(match.Groups["at"].Value, "yyyy-MM-dd HH.mm.ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)
+            ? (match.Groups["stem"].Value + match.Groups["extension"].Value, at)
+            : null;
+    }
+
     private static (string Stem, string Extension) SplitName(string fileName)
     {
         var locked = fileName.EndsWith(Security.EncryptedFile.Extension, Comparison) ? fileName[^Security.EncryptedFile.Extension.Length..] : "";
@@ -91,6 +100,9 @@ public static partial class PathNames
         var stem = plain[..^extension.Length];
         return stem.Length == 0 ? (plain, locked) : (stem, extension + locked);
     }
+
+    [GeneratedRegex(@"^(?<stem>.+) \((?<at>\d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d)( \d{3})?\)(?<extension>(\.[^.]*)?)$")]
+    private static partial Regex VersionInName();
 
     [GeneratedRegex(@"^\(\d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d( \d{3})?\)$")]
     private static partial Regex VersionStamp();

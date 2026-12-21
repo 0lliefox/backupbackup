@@ -46,6 +46,7 @@ internal sealed partial class RecoverView : UserControl, IDisposable
     private RecoveryService? _service;
     private List<StoredFile> _files = [];
     private List<StoredFile> _older = [];
+    private HashSet<string> _olderPaths = [];
     private string _folder = "";
     private bool _disposed;
 
@@ -54,6 +55,7 @@ internal sealed partial class RecoverView : UserControl, IDisposable
         _controller = controller;
         _close = close;
         InitializeComponent();
+        Older.WhenToggled(_ => Refresh());
         controller.DrivesChanged += Choose;
         Choose();
     }
@@ -133,6 +135,7 @@ internal sealed partial class RecoverView : UserControl, IDisposable
             }
 
             (_files, _older) = (files, older);
+            _olderPaths = older.Select(f => f.FullPath).ToHashSet();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -177,7 +180,7 @@ internal sealed partial class RecoverView : UserControl, IDisposable
         }
 
         Files.ItemsSource = folders.Select(f => new RecoverRow(this, f.Key, $"Folder with {Wording.Files(f.Value.Count)}", prefix + f.Key, f.Value))
-            .Concat(rows.OrderBy(r => r.Name, ExplorerOrder.Instance)).ToList();
+            .Concat(Sorted(rows)).ToList();
         if (Files.Items.Count > 0)
         {
             Files.ScrollIntoView(Files.Items[0]);
@@ -190,6 +193,11 @@ internal sealed partial class RecoverView : UserControl, IDisposable
         var matches = Listed().Where(f =>
         {
             var name = f.Key[(f.Key.LastIndexOf('/') + 1)..];
+            if (_olderPaths.Contains(f.FullPath) && PathNames.ReadVersionName(name) is var (original, _))
+            {
+                name = original;
+            }
+
             return words.All(w => name.Contains(w, StringComparison.CurrentCultureIgnoreCase));
         }).Take(MostResults + 1).ToList();
         Up.Visibility = Visibility.Collapsed;
@@ -199,18 +207,31 @@ internal sealed partial class RecoverView : UserControl, IDisposable
             > MostResults => $"The first {MostResults} matches. Type more of the name to narrow it down",
             _ => $"{Wording.Files(matches.Count)} found",
         };
-        Files.ItemsSource = matches.Take(MostResults).Select(f => FileRow(f, f.Key[(f.Key.LastIndexOf('/') + 1)..], showFolder: true))
-            .OrderBy(r => r.Name, ExplorerOrder.Instance).ToList();
+        Files.ItemsSource = Sorted(matches.Take(MostResults).Select(f => FileRow(f, f.Key[(f.Key.LastIndexOf('/') + 1)..], showFolder: true)));
     }
 
     private IEnumerable<StoredFile> Listed() => Older.IsChecked == true ? _files.Concat(_older) : _files;
 
     private RecoverRow FileRow(StoredFile file, string name, bool showFolder = false)
     {
-        var detail = $"{file.ModifiedUtc.ToLocalTime():d MMMM yyyy}, {Wording.Size(_service!.PlainSize(file))}";
+        var size = Wording.Size(_service!.PlainSize(file));
+        var detail = $"{file.ModifiedUtc.ToLocalTime():d MMMM yyyy}, {size}";
+        if (_olderPaths.Contains(file.FullPath) && PathNames.ReadVersionName(name) is var (original, replaced))
+        {
+            name = original;
+            detail = $"Older version, replaced on {replaced:d MMMM yyyy} at {replaced:HH:mm}, {size}";
+        }
+
         var slash = file.Key.LastIndexOf('/');
         return new RecoverRow(this, name, showFolder && slash > 0 ? $"{detail}, in {file.Key[..slash].Replace("/", " > ")}" : detail, null, [file]);
     }
+
+    /// <summary>Puts each file's older versions straight after it, newest first.</summary>
+    private List<RecoverRow> Sorted(IEnumerable<RecoverRow> rows) =>
+        rows.OrderBy(r => r.Name, ExplorerOrder.Instance)
+            .ThenBy(r => _olderPaths.Contains(r.Files[0].FullPath))
+            .ThenByDescending(r => r.Files[0].Key, StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     private void Refresh()
     {
@@ -231,8 +252,6 @@ internal sealed partial class RecoverView : UserControl, IDisposable
     }
 
     private void OnSearch(object sender, TextChangedEventArgs e) => Refresh();
-
-    private void OnOlder(object sender, RoutedEventArgs e) => Refresh();
 
     private void OnUp(object sender, RoutedEventArgs e) => ShowFolder(_folder.LastIndexOf('/') is var slash and >= 0 ? _folder[..slash] : "");
 
