@@ -17,7 +17,7 @@
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="620" Margin="32,28">
                         <TextBlock x:Name="TitleText" FontSize="36" FontWeight="Medium" LineHeight="44" TextWrapping="Wrap" TextAlignment="Center"
                                    AutomationProperties.HeadingLevel="Level1" AutomationProperties.LiveSetting="Assertive" />
-                        <TextBlock x:Name="DetailText" FontSize="18" LineHeight="27" TextWrapping="Wrap" TextAlignment="Center" Margin="0,14,0,0" MaxWidth="520" />
+                        <TextBlock x:Name="DetailText" FontSize="18" LineHeight="27" TextWrapping="Wrap" TextAlignment="Center" Margin="0,14,0,0" />
                         <ProgressBar x:Name="Bar" Height="14" Margin="0,24,0,0" Minimum="0" Maximum="1" AutomationProperties.Name="Progress" />
                         <WrapPanel HorizontalAlignment="Center" Margin="0,30,0,0">
                             <Button x:Name="Primary" Style="{StaticResource HomeMainButton}" Margin="6,0,6,10" Click="OnPrimary" />
