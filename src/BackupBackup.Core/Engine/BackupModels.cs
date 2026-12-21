@@ -1,0 +1,112 @@
+namespace BackupBackup.Core.Engine;
+
+public enum SourceKind
+{
+    /// <summary>An ordinary folder, put back where it came from when recovering everything.</summary>
+    Folder,
+
+    /// <summary>Files belonging to a program, handed back in "Recovered files" with instructions.</summary>
+    Program,
+}
+
+/// <summary>Something to back up: a folder on the PC and its place on the drive.</summary>
+/// <param name="DriveFolder">Where it goes under "Files", using '/' between folders.</param>
+/// <param name="KnownFolder">For example "Documents", so it can be found again on another PC.</param>
+/// <param name="Include">Given a path relative to the folder, says whether to go into a folder or save a file.</param>
+public sealed record BackupSource(
+    string DriveFolder,
+    string Path,
+    SourceKind Kind = SourceKind.Folder,
+    string? KnownFolder = null,
+    Func<string, bool, bool>? Include = null,
+    string? Program = null);
+
+/// <summary>Files that can only be copied safely while a program is closed.</summary>
+public sealed record ProgramFileRule(string Program, string[] Processes, string[] FileNames);
+
+public sealed record SourceFile(string Key, string FullPath, long Size, DateTime ModifiedUtc, bool OnlineOnly, string? Program);
+
+public enum ProblemKind
+{
+    FolderMissing,
+    ProgramOpen,
+    InUse,
+    KeptChanging,
+    OnlineOnly,
+    NoPermission,
+    TooBigForDrive,
+    CouldNotRead,
+    CouldNotSave,
+}
+
+/// <summary>One file or folder that wasn't saved. The path is shown on screen but never leaves the PC.</summary>
+public sealed record FileProblem(ProblemKind Kind, string Path, string? Program = null);
+
+public enum BackupPhase
+{
+    Checking,
+    Saving,
+    Finishing,
+}
+
+public sealed record BackupProgress(BackupPhase Phase, int FilesDone, int FilesTotal, long BytesDone, long BytesTotal);
+
+public enum BackupOutcome
+{
+    Finished,
+    Stopped,
+    DriveUnplugged,
+    NotEnoughSpace,
+    ManyFilesChanged,
+    DriveBusy,
+}
+
+public sealed record BackupResult(
+    BackupOutcome Outcome,
+    int FilesSaved = 0,
+    int FilesToSave = 0,
+    long BytesNeeded = 0,
+    long BytesFree = 0,
+    long OlderVersionsSize = 0,
+    int FilesReplaced = 0,
+    IReadOnlyList<FileProblem>? Problems = null)
+{
+    public IReadOnlyList<FileProblem> Problems { get; init; } = Problems ?? [];
+
+    public bool EverythingSaved => Outcome == BackupOutcome.Finished && Problems.Count == 0;
+}
+
+/// <summary>Everything the engine needs to know about the computer. Tests replace these with stand-ins.</summary>
+public sealed record EngineOptions
+{
+    public Func<string, long> FreeSpace { get; init; } = path => new DriveInfo(System.IO.Path.GetFullPath(path)).AvailableFreeSpace;
+
+    /// <summary>The largest file the drive can hold, or null if there's no practical limit.</summary>
+    public long? LargestFile { get; init; }
+
+    public Func<string, bool> IsRunning { get; init; } = _ => false;
+
+    public Func<bool> IsOnline { get; init; } = () => true;
+
+    public IReadOnlyList<ProgramFileRule> ProgramFiles { get; init; } = [];
+
+    public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(3);
+
+    public int VersionsToKeep { get; init; } = 5;
+
+    public long SpaceToLeaveFree { get; init; } = 200L * 1024 * 1024;
+
+    public Func<DateTime> Now { get; init; } = () => DateTime.Now;
+
+    /// <summary>Called between the steps of saving a file, so tests can stop the program at each one.</summary>
+    public Action<string>? Checkpoint { get; init; }
+}
+
+/// <summary>The backup drive stopped responding, which nearly always means it was unplugged.</summary>
+public sealed class DriveUnpluggedException(Exception? inner = null) : IOException("The backup drive is no longer connected.", inner);
+
+/// <summary>The backup drive filled up part way through.</summary>
+public sealed class DriveFullException(Exception? inner = null) : IOException("The backup drive is full.", inner);
+
+/// <summary>Another copy of the program is using the drive.</summary>
+public sealed class DriveBusyException(Exception? inner = null) : IOException("The backup drive is being used by another backup.", inner);
