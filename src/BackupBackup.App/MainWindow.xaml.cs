@@ -30,6 +30,10 @@ internal sealed partial class MainWindow : Window
     {
         _controller = controller;
         InitializeComponent();
+
+        // Small laptops with large text have less room than the usual size.
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height);
+        Width = Math.Min(Width, SystemParameters.WorkArea.Width);
         _home = new HomeView(controller);
         _home.GetFilesBack += () => controller.ShowRecovery();
         controller.Ask = AskAsync;
