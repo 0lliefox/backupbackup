@@ -9,7 +9,7 @@ namespace BackupBackup.App.Windows;
 /// </summary>
 internal sealed class Updater
 {
-    private const string Repository = "https://github.com/0lliefox/backup-backup";
+    private const string Repository = "https://github.com/0lliefox/backupbackup";
     private readonly UpdateManager _manager = new(Environment.GetEnvironmentVariable("BACKUP_BACKUP_UPDATES") is { Length: > 0 } folder
         ? new SimpleFileSource(new DirectoryInfo(folder))
         : new GithubSource(Repository, null, prerelease: false));
