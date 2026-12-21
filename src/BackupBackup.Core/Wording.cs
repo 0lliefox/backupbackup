@@ -1,0 +1,113 @@
+using System.Globalization;
+using BackupBackup.Core.Engine;
+using BackupBackup.Core.Programs;
+
+namespace BackupBackup.Core;
+
+/// <summary>What happened, and what to do about it.</summary>
+public sealed record Message(string Title, string Detail);
+
+/// <summary>
+/// Every message about a problem lives here. Each one says what happened, whether files are safe,
+/// and what to do next, without technical words.
+/// </summary>
+public static class Wording
+{
+    private static readonly CultureInfo English = CultureInfo.GetCultureInfo("en-GB");
+
+    public static Message ForOutcome(BackupResult result) => result.Outcome switch
+    {
+        BackupOutcome.Finished when result.EverythingSaved => new(
+            "Everything is backed up",
+            $"{(result.FilesSaved == 0 ? "Nothing had changed since last time." : $"{Files(result.FilesSaved)} saved.")} Remove the drive safely before you unplug it."),
+        BackupOutcome.Finished => new(
+            "Nearly everything is backed up",
+            $"{Files(result.Problems.Count)} couldn't be saved this time. Your other files are safe on the drive."),
+        BackupOutcome.Stopped => new(
+            "Backup stopped",
+            $"The {Files(result.FilesSaved)} saved so far {(result.FilesSaved == 1 ? "is" : "are")} safe. Start again whenever you like and it will carry on from there."),
+        BackupOutcome.DriveUnplugged => new(
+            "The drive was unplugged",
+            result.FilesSaved == 0
+                ? "Your files are safe on this PC. Plug the drive back in to carry on."
+                : $"The {Files(result.FilesSaved)} saved so far {(result.FilesSaved == 1 ? "is" : "are")} safe. Plug the drive back in to carry on."),
+        BackupOutcome.NotEnoughSpace => new(
+            "The drive is too full",
+            $"This backup needs {Size(result.BytesNeeded)} but only {Size(result.BytesFree)} is free. What's already on the drive is safe."),
+        BackupOutcome.ManyFilesChanged => new(
+            "A lot of files have changed",
+            $"{Files(result.FilesReplaced)} {(result.FilesReplaced == 1 ? "is" : "are")} different from last time, which is unusual. If you've been changing lots of files, that's fine. If not, stop and ask someone to take a look first."),
+        BackupOutcome.DriveBusy => new(
+            "The drive is being used",
+            "Another backup is using this drive, perhaps for someone else signed in to this PC. Wait for it to finish, then try again."),
+        _ => Unexpected,
+    };
+
+    public static Message Unexpected { get; } = new(
+        "Something went wrong",
+        "The backup had to stop. Files already on the drive are safe, and nothing on this PC was changed. Try again, and restart the PC if it happens twice.");
+
+    public static Message ForProblem(ProblemKind kind, string? program = null) => kind switch
+    {
+        ProblemKind.FolderMissing => new("A folder can't be found", "It may have been moved or renamed. What was saved before is still on the drive. Choose Change folders to pick it again."),
+        ProblemKind.ProgramOpen => new($"{program ?? "A program"} is open", $"Close {program ?? "the program"}, then try again to save these files."),
+        ProblemKind.InUse => new("In use by another program", "Close any programs using these files, then try again."),
+        ProblemKind.KeptChanging => new("Still being changed", "Something was writing to these files. Close it, then try again."),
+        ProblemKind.OnlineOnly => new("Only stored online", "These files are in OneDrive but not on this PC. Check the internet is working, then try again."),
+        ProblemKind.NoPermission => new("Windows wouldn't allow it", "Windows blocked access to these. Ask someone who knows this PC to check them."),
+        ProblemKind.TooBigForDrive => new("Too big for this drive", "The way this drive is set up, it can't hold files over 4 GB. Ask someone to help change that. The drive would need to be emptied first."),
+        ProblemKind.CouldNotRead => new("Couldn't be read", "These files may be damaged. Try opening one to check it."),
+        ProblemKind.CouldNotSave => new("Couldn't be saved", "Try again. If it keeps happening, the drive may need checking."),
+        ProblemKind.Damaged => new("May be damaged", "The copy on the drive isn't the same as when it was saved. Open the file to check it, and look for an older version if it's wrong."),
+        _ => new("Not saved", "Try again."),
+    };
+
+    public static string ForFolder(FolderProblem problem) => problem switch
+    {
+        FolderProblem.Missing => "That folder can't be found. Choose another one.",
+        FolderProblem.WholeDrive => "That's a whole drive, which includes Windows and programs. Choose the folder your files are in.",
+        FolderProblem.OnBackupDrive => "That folder is on your backup drive. Choose one on this PC.",
+        FolderProblem.BelongsToWindows => "That folder belongs to Windows. Choose one with your own files in it.",
+        FolderProblem.ProgramData => "That folder holds programs' working files as well as yours. Choose a folder inside it, such as Documents or Pictures.",
+        _ => "That folder is already being backed up.",
+    };
+
+    public static string Files(int count) => count == 1 ? "1 file" : $"{count.ToString("N0", English)} files";
+
+    public static string Size(long bytes)
+    {
+        string[] units = ["bytes", "KB", "MB", "GB", "TB"];
+        double value = Math.Max(0, bytes);
+        var unit = 0;
+        while (value >= 1000 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+
+        return $"{value.ToString(unit < 3 || value >= 100 ? "0" : "0.#", English)} {units[unit]}";
+    }
+
+    public static string TimeLeft(TimeSpan time) => time.TotalMinutes switch
+    {
+        < 1 => "Less than a minute left",
+        < 1.5 => "About a minute left",
+        < 55 => $"About {Math.Round(time.TotalMinutes)} minutes left",
+        < 90 => "About an hour left",
+        _ => $"About {Math.Round(time.TotalHours)} hours left",
+    };
+
+    /// <summary>For example "today at 14:05", "yesterday", "on Tuesday" or "on 3 March".</summary>
+    public static string When(DateTime utc, DateTime nowUtc)
+    {
+        var local = utc.ToLocalTime();
+        var days = (nowUtc.ToLocalTime().Date - local.Date).Days;
+        return days switch
+        {
+            <= 0 => $"today at {local.ToString("HH:mm", English)}",
+            1 => "yesterday",
+            < 7 => $"on {local.ToString("dddd", English)}",
+            _ => $"on {local.ToString(local.Year == nowUtc.ToLocalTime().Year ? "d MMMM" : "d MMMM yyyy", English)}",
+        };
+    }
+}
