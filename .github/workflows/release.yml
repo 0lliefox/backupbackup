@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Check the version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tags must look like v1.2.3"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Only commits on main can be released"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: dotnet test -c Release --blame-hang-timeout 2m
+
+      - name: Build
+        run: dotnet publish src/BackupBackup.App -c Release -r win-x64 --self-contained true -p:Version="$VERSION" -o publish
+
+      - name: Package
+        run: |
+          dotnet tool restore
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" -q .body > notes.md
+          # The previous release is used to make a small update. The first release has nothing to compare with.
+          if gh release view --json tagName > /dev/null 2>&1; then
+            dotnet vpk download github --repoUrl "$REPOSITORY" --token "$GH_TOKEN"
+          fi
+          bash build/package.sh "$VERSION" publish Releases --releaseNotes notes.md
+
+      - name: Publish
+        run: |
+          dotnet vpk upload github --repoUrl "$REPOSITORY" --token "$GH_TOKEN" --publish \
+            --releaseName "Backup Backup $VERSION" --tag "$GITHUB_REF_NAME"
