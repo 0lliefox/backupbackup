@@ -205,7 +205,7 @@ public sealed class BackupEngineTests : IDisposable
         var options = TestFolders.Options with
         {
             IsRunning = name => open && name == "Lightroom",
-            ProgramFiles = [new ProgramFileRule("Adobe Lightroom", ["Lightroom"], ["*.lrcat"])],
+            ProgramFiles = [new ProgramFileRule("Adobe Lightroom", ["Lightroom"], ["*.lrcat"], Anywhere: true)],
         };
 
         var problem = Assert.Single(_folders.Run(options).Problems);
