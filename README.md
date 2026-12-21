@@ -21,6 +21,8 @@ Needs 64-bit Windows 11. Windows 10 hasn't been tested. The app updates itself.
 - Carries on where it left off after a crash or an unplugged drive.
 - Includes files that programs hide away, such as Lightroom catalogues, Outlook email and browser bookmarks. Never saved passwords.
 - Gets back one file, or everything on a new PC, without replacing what's there.
+- Reads the whole backup back once a month, and saves again anything the drive has damaged.
+- Moves to a new or bigger drive from Settings, keeping the same password.
 
 Your files are kept as ordinary files in a `Backup Backup` folder on the drive. You can add a password, which encrypts their contents but not their names.
 
