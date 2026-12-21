@@ -1,0 +1,55 @@
+<UserControl x:Class="BackupBackup.App.Views.RecoverView" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{DynamicResource Paper}">
+    <DockPanel Margin="44,36,44,24">
+        <WrapPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
+            <Button x:Name="Recover" Style="{StaticResource MainButton}" Content="Get files back" Margin="0,0,12,0" Click="OnRecover" />
+            <Button x:Name="Everything" Style="{StaticResource OtherButton}" Content="Recover everything" Margin="0,0,12,0" Click="OnEverything" />
+            <Button Style="{StaticResource OtherButton}" Content="Go back" Click="OnClose" />
+        </WrapPanel>
+        <TextBlock DockPanel.Dock="Top" Style="{StaticResource Title}" Text="Get files back" />
+        <TextBlock x:Name="Intro" DockPanel.Dock="Top" Style="{StaticResource Body}" Margin="0,0,0,14" AutomationProperties.LiveSetting="Assertive" />
+
+        <StackPanel x:Name="Backups" DockPanel.Dock="Top" />
+
+        <DockPanel x:Name="Browser" Visibility="Collapsed">
+            <TextBlock DockPanel.Dock="Top" FontSize="16" Text="Search by file name" Margin="0,0,0,6" />
+            <TextBox x:Name="Search" DockPanel.Dock="Top" TextChanged="OnSearch" AutomationProperties.Name="Search by file name" />
+            <DockPanel DockPanel.Dock="Top" Margin="0,10,0,6">
+                <CheckBox x:Name="Older" DockPanel.Dock="Right" Content="Show older versions" Click="OnOlder" />
+                <Button x:Name="Up" DockPanel.Dock="Left" Style="{StaticResource TextButton}" Content="Up one folder" Margin="-6,0,14,0" Click="OnUp" />
+                <TextBlock x:Name="Where" FontSize="17" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <ListBox x:Name="Files" BorderThickness="0,1.5,0,1.5" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}"
+                     HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" KeyDown="OnListKey"
+                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="Files in the backup">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Focusable" Value="False" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <ContentPresenter />
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <DockPanel Margin="4,2">
+                            <Button x:Name="Open" DockPanel.Dock="Right" Style="{StaticResource TextButton}" Content="Open" Click="OnOpenFolder" AutomationProperties.Name="{Binding OpenName}" Visibility="{Binding OpenVisibility}" />
+                            <CheckBox IsChecked="{Binding IsPicked, Mode=TwoWay}" AutomationProperties.Name="{Binding SpokenName}">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Name}" FontSize="17" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Detail}" FontSize="16" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </CheckBox>
+                        </DockPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+    </DockPanel>
+</UserControl>

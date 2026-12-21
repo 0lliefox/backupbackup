@@ -1,0 +1,27 @@
+<Window x:Class="BackupBackup.App.MainWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Backup Backup" Icon="/Assets/app.ico"
+        Width="880" Height="660" MinWidth="620" MinHeight="540"
+        WindowStartupLocation="CenterScreen"
+        FontFamily="{StaticResource Figtree}" Foreground="{DynamicResource Ink}" Background="{DynamicResource Paper}"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
+    <Grid>
+        <ContentControl x:Name="Page" Focusable="False" />
+
+        <Grid x:Name="Overlay" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle" FocusManager.IsFocusScope="True">
+            <Rectangle Fill="{DynamicResource Ink}" Opacity="0.55" />
+            <Border Background="{DynamicResource Paper}" CornerRadius="8" Padding="32,28" MaxWidth="540" Margin="24" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <StackPanel>
+                    <TextBlock x:Name="QuestionTitle" Style="{StaticResource Title}" FontSize="25" LineHeight="32" AutomationProperties.LiveSetting="Assertive" />
+                    <TextBlock x:Name="QuestionDetail" Style="{StaticResource Body}" />
+                    <PasswordBox x:Name="QuestionPassword" Margin="0,18,0,0" AutomationProperties.Name="Password or recovery code" />
+                    <WrapPanel Margin="0,24,0,0">
+                        <Button x:Name="QuestionSafe" Style="{StaticResource MainButton}" Margin="0,0,12,8" Click="AnswerSafe" />
+                        <Button x:Name="QuestionOther" Style="{StaticResource OtherButton}" Margin="0,0,0,8" Click="AnswerOther" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

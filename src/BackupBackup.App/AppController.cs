@@ -1,0 +1,770 @@
+using System.Windows.Threading;
+using BackupBackup.App.Windows;
+using BackupBackup.Core;
+using BackupBackup.Core.Alerts;
+using BackupBackup.Core.Engine;
+using BackupBackup.Core.Recovery;
+using BackupBackup.Core.Security;
+using BackupBackup.Core.Settings;
+using BackupBackup.Core.Storage;
+
+namespace BackupBackup.App;
+
+/// <summary>What the main window looks like. The colour says how things stand, and the words always say the same.</summary>
+internal enum Look
+{
+    Calm,
+    Ready,
+    Saving,
+    Done,
+    Attention,
+}
+
+internal sealed record HomeButton(string Text, Action Click);
+
+internal sealed record HomeState(Look Look, string Title, string Detail, HomeButton? Primary = null, HomeButton? Secondary = null)
+{
+    public double? Fraction { get; init; }
+
+    public IReadOnlyList<FileProblem> Problems { get; init; } = [];
+}
+
+/// <summary>A question that has to be answered before carrying on. The first button is the safe choice.</summary>
+internal sealed record Question(string Title, string Detail, string Safe, string? Other = null, bool AskForPassword = false);
+
+internal enum Activity
+{
+    None,
+    Saving,
+    Recovering,
+}
+
+/// <summary>Runs the app: watches for the drive, does the backups and decides what the main window says. Lives on the UI thread.</summary>
+internal sealed class AppController
+{
+    private static readonly TimeSpan CheckEvery = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan LookForDrivesEvery = TimeSpan.FromSeconds(10);
+    private readonly SettingsFile _settings = new(AppPaths.Settings);
+    private readonly AlertSender _alerts;
+    private readonly DispatcherTimer _drivesTimer;
+    private readonly DispatcherTimer _checkTimer;
+    private readonly DispatcherTimer _progressTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    private BackupDrive? _drive;
+    private CancellationTokenSource? _stop;
+    private CancellationTokenSource? _checking;
+    private LatestProgress? _progress;
+    private Func<Task>? _whenDriveReturns;
+    private Guid _waitingFor;
+    private bool _looking;
+    private bool _lookAgain;
+    private bool _removed;
+    private string? _askedAboutSerial;
+    private DateTime _lastUpdateCheck = DateTime.MinValue;
+
+    public AppController()
+    {
+        _alerts = new AlertSender(AppPaths.Alerts, new HttpClient { Timeout = TimeSpan.FromSeconds(20) }, () => SupportCodeText, Updater.Version, Environment.OSVersion.Version.ToString());
+        _drivesTimer = new DispatcherTimer(LookForDrivesEvery, DispatcherPriority.Background, (_, _) => LookForDrives(), Dispatcher.CurrentDispatcher);
+        _checkTimer = new DispatcherTimer(CheckEvery, DispatcherPriority.Background, (_, _) => RegularCheck(), Dispatcher.CurrentDispatcher);
+        _progressTimer.Tick += (_, _) => ShowProgress();
+        State = NoDriveState();
+    }
+
+    public event Action? StateChanged;
+
+    public event Action? DrivesChanged;
+
+    /// <summary>The person needs to see the window.</summary>
+    public event Action? Attention;
+
+    /// <summary>The person has finished with the window for now.</summary>
+    public event Action? HideRequested;
+
+    /// <summary>A quiet notice in the corner of the screen.</summary>
+    public event Action<string, string>? Notice;
+
+    public Func<Question, Task<string?>> Ask { get; set; } = _ => Task.FromResult<string?>(null);
+
+    public Action ChangeFolders { get; set; } = () => { };
+
+    public Action ShowRecovery { get; set; } = () => { };
+
+    public Func<bool> IsWindowOpen { get; set; } = () => true;
+
+    public Updater Updater { get; } = new();
+
+    public HomeState State { get; private set; }
+
+    public Activity Activity { get; private set; }
+
+    public IReadOnlyList<BackupDrive> AllDrives { get; private set; } = [];
+
+    public AppSettings Settings => _settings.Current;
+
+    public BackupDrive? Drive => _drive;
+
+    public string? SupportCodeText => Computer.Unprotect(Settings.ProtectedSupportCode) is { } code ? System.Text.Encoding.UTF8.GetString(code) : null;
+
+    public void Start()
+    {
+        LookForDrives();
+        _drivesTimer.Start();
+        _checkTimer.Start();
+        RegularCheck();
+    }
+
+    public void SaveSettings(Func<AppSettings, AppSettings> change) => _settings.Update(change);
+
+    /// <summary>Finishes setup and starts the first backup.</summary>
+    public void FinishSetup(BackupDrive drive, BackupStore store, byte[]? key)
+    {
+        _settings.Update(s => s with
+        {
+            BackupId = store.Info.Id,
+            DriveName = drive.Name,
+            DriveSerial = drive.Serial,
+            ProtectedKey = key is null ? null : Computer.Protect(key),
+            SetUpUtc = DateTime.UtcNow,
+            LastBackupUtc = null,
+        });
+        _drive = drive with { Backups = BackupStore.FindAll(drive.Root) };
+        _ = BackUpAsync();
+    }
+
+    /// <summary>Works out again what needs saving, for example after the folders were changed.</summary>
+    public void CheckAgain()
+    {
+        if (Activity != Activity.None)
+        {
+            return;
+        }
+
+        if (_drive is null)
+        {
+            Show(NoDriveState());
+        }
+        else
+        {
+            _ = CheckDriveAsync();
+        }
+    }
+
+    public async Task<bool> SendTestAlertAsync()
+    {
+        await _alerts.AddAsync(Alert.ForTest(DateTime.UtcNow));
+        return await _alerts.SendWaitingAsync();
+    }
+
+    public async Task ReportAsync(AlertKind kind, Exception e)
+    {
+        Log.Write(kind.ToString(), e);
+        await _alerts.AddAsync(Alert.ForError(kind, e, DateTime.UtcNow));
+        await _alerts.SendWaitingAsync();
+    }
+
+    public void Stop() => _stop?.Cancel();
+
+    /// <summary>Stops safely and waits for the current file to be put away. Used when Windows is shutting down.</summary>
+    public void StopAndWait(TimeSpan limit)
+    {
+        Stop();
+        var until = DateTime.UtcNow + limit;
+        while (Activity != Activity.None && DateTime.UtcNow < until)
+        {
+            var frame = new DispatcherFrame();
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, () => frame.Continue = false);
+            Dispatcher.PushFrame(frame);
+            Thread.Sleep(20);
+        }
+    }
+
+    /// <summary>Looks at which drives are connected. Windows tells us when one arrives, and a timer covers for any it misses.</summary>
+    public async void LookForDrives()
+    {
+        if (_looking)
+        {
+            _lookAgain = true;
+            return;
+        }
+
+        _looking = true;
+        try
+        {
+            do
+            {
+                _lookAgain = false;
+                var drives = await Task.Run(Drives.List);
+                var changed = !drives.Select(d => (d.Root, d.Serial, d.Backups.Count)).SequenceEqual(AllDrives.Select(d => (d.Root, d.Serial, d.Backups.Count)));
+                AllDrives = drives;
+                if (changed)
+                {
+                    DrivesChanged?.Invoke();
+                }
+
+                await FollowDriveAsync();
+            }
+            while (_lookAgain);
+        }
+        catch (Exception e)
+        {
+            Log.Write("Couldn't look for drives", e);
+        }
+        finally
+        {
+            _looking = false;
+        }
+    }
+
+    public async Task BackUpAsync(bool saveUnusualChanges = false)
+    {
+        if (Activity != Activity.None || _drive is not { } drive || FindStore(drive) is not { } store)
+        {
+            return;
+        }
+
+        if (!await TryUnlockAsync(store))
+        {
+            return;
+        }
+
+        var key = Computer.Unprotect(Settings.ProtectedKey);
+        Begin(Activity.Saving, new HomeState(Look.Saving, "Saving your files", "Getting ready. Keep the drive plugged in.", Secondary: StopButton) { Fraction = 0 });
+        _settings.Update(s => s with { BackupRunning = true });
+        BackupResult result;
+        try
+        {
+            var stop = _stop!.Token;
+            var progress = _progress!;
+            result = await Task.Run(() =>
+            {
+                var engine = new BackupEngine(store, Computer.EngineOptionsFor(drive), store.IsLocked ? key : null);
+                return engine.Run(Computer.SourcesFor(Settings), progress, saveUnusualChanges, stop);
+            });
+        }
+        catch (Exception e)
+        {
+            End();
+            Show(new HomeState(Look.Attention, Wording.Unexpected.Title, Wording.Unexpected.Detail, new HomeButton("Try again", () => _ = BackUpAsync())));
+            await ReportAsync(AlertKind.BackupFailed, e);
+            return;
+        }
+
+        End();
+        Log.Write($"Backup {result.Outcome}: saved {result.FilesSaved} of {result.FilesToSave}, {result.Problems.Count} problems");
+        foreach (var problem in result.Problems.Take(500))
+        {
+            Log.Write($"  {problem.Kind}: {problem.Path}");
+        }
+
+        var now = DateTime.UtcNow;
+        _settings.Update(s => s with
+        {
+            BackupRunning = result.Outcome is BackupOutcome.Stopped or BackupOutcome.DriveUnplugged,
+            LastBackupUtc = result.Outcome == BackupOutcome.Finished ? now : s.LastBackupUtc,
+        });
+        ShowResult(result);
+        if (Alert.ForResult(result, now) is { } alert)
+        {
+            await _alerts.AddAsync(alert);
+            await _alerts.SendWaitingAsync();
+        }
+    }
+
+    /// <summary>Copies files from a backup to this PC. If the drive is unplugged, carries on when it comes back.</summary>
+    public async Task RecoverAsync(Guid backupId, byte[]? key, IReadOnlyList<StoredFile>? picked, Action? finished = null)
+    {
+        if (Activity != Activity.None || FindStore(backupId) is not { } store)
+        {
+            return;
+        }
+
+        // Kept relative to the backup, because the drive's letter can change when it's plugged back in.
+        picked = picked?.Select(f => Path.IsPathRooted(f.FullPath) ? f with { FullPath = Path.GetRelativePath(store.Folder, f.FullPath) } : f).ToList();
+        Begin(Activity.Recovering, new HomeState(Look.Saving, "Getting your files back", "Getting ready. Keep the drive plugged in.", Secondary: StopButton) { Fraction = 0 });
+        RecoveryResult result;
+        try
+        {
+            var stop = _stop!.Token;
+            var progress = _progress!;
+            result = await Task.Run(() =>
+            {
+                var service = new RecoveryService(store, new EngineOptions(), key);
+                var items = picked is null
+                    ? service.PlanEverything(Computer.FindUsualFolder, Computer.ProfileFolder, AppPaths.RecoveredFiles)
+                    : RecoveryService.PlanPicked(picked.Select(f => f with { FullPath = Path.Combine(store.Folder, f.FullPath) }), AppPaths.RecoveredFiles);
+                return service.Recover(items, AppPaths.RecoveredFiles, progress, stop);
+            });
+        }
+        catch (Exception e)
+        {
+            End();
+            Show(new HomeState(Look.Attention, "Something went wrong", "Not all of your files could be brought back. Your backup is still safe on the drive. Try again.",
+                new HomeButton("Try again", () => _ = RecoverAsync(backupId, key, picked, finished)), new HomeButton("Close", CheckAgain)));
+            await ReportAsync(AlertKind.RecoveryFailed, e);
+            return;
+        }
+
+        End();
+        Log.Write($"Recovery {result.Outcome}: {result.Recovered} recovered, {result.AlreadyThere} already there, {result.Problems.Count} problems");
+        ShowRecovered(result, backupId, picked is null, () => RecoverAsync(backupId, key, picked, finished), finished ?? CheckAgain);
+    }
+
+    public BackupStore? FindStore(Guid id) => AllDrives.SelectMany(d => d.Backups).FirstOrDefault(b => b.Info.Id == id);
+
+    public async Task RemoveDriveAsync()
+    {
+        if (_drive is not { } drive || Activity != Activity.None)
+        {
+            return;
+        }
+
+        _checking?.Cancel();
+        if (await Task.Run(() => Drives.TryRemove(drive.Root)))
+        {
+            _removed = true;
+            Show(new HomeState(Look.Done, "You can unplug the drive now", "Keep it somewhere safe, away from this PC."));
+            LookForDrives();
+        }
+        else
+        {
+            Show(new HomeState(Look.Attention, "The drive is still being used", "Close any windows showing files on the drive, wait a minute, then try again. If it still won't work, shut down the PC before you unplug it.",
+                new HomeButton("Try again", () => _ = RemoveDriveAsync())));
+        }
+    }
+
+    private HomeButton StopButton => new("Stop safely", () => _ = ConfirmStopAsync());
+
+    private HomeButton RemoveButton => new("Safely remove drive", () => _ = RemoveDriveAsync());
+
+    private HomeButton BackUpButton(string text = "Back up now") => new(text, () => _ = BackUpAsync());
+
+    public async Task<bool> ConfirmStopAsync()
+    {
+        var recovering = Activity == Activity.Recovering;
+        var answer = await Ask(new Question(
+            recovering ? "Still getting your files back" : "Still saving your files",
+            recovering
+                ? "If you stop now, the files brought back so far will stay on this PC, and you can carry on later."
+                : "If you stop now, the files saved so far will be safe, but the rest won't be backed up until next time.",
+            "Keep going", "Stop safely"));
+        if (answer == "Stop safely")
+        {
+            Stop();
+            return true;
+        }
+
+        return false;
+    }
+
+    private async Task FollowDriveAsync()
+    {
+        if (_whenDriveReturns is { } carryOn && Activity == Activity.None && AllDrives.Any(d => d.Backups.Any(b => b.Info.Id == _waitingFor)))
+        {
+            _whenDriveReturns = null;
+            _drive = AllDrives.FirstOrDefault(d => d.Backups.Any(b => b.Info.Id == Settings.BackupId)) ?? _drive;
+            Attention?.Invoke();
+            await carryOn();
+            return;
+        }
+
+        if (!Settings.IsSetUp)
+        {
+            return;
+        }
+
+        var match = AllDrives.FirstOrDefault(d => d.Backups.Any(b => b.Info.Id == Settings.BackupId));
+        if (match is null)
+        {
+            var was = _drive;
+            _drive = null;
+            _checking?.Cancel();
+            if (was is not null && Activity == Activity.None && _whenDriveReturns is null && !_removed)
+            {
+                Show(NoDriveState());
+            }
+
+            _removed = false;
+            return;
+        }
+
+        if (match.Serial != Settings.DriveSerial)
+        {
+            // The right backup on a different drive: a copy, or the drive was set up again.
+            if (_askedAboutSerial != match.Serial)
+            {
+                _askedAboutSerial = match.Serial;
+                Attention?.Invoke();
+                Show(new HomeState(Look.Attention, "Is this your backup drive?", $"\"{match.Name}\" holds your backup, but it isn't the drive you used last time. If you copied your backup to a new drive, that's fine.",
+                    new HomeButton("Use this drive", () =>
+                    {
+                        _settings.Update(s => s with { DriveSerial = match.Serial, DriveName = match.Name });
+                        LookForDrives();
+                    }),
+                    new HomeButton("Not now", () => Show(NoDriveState()))));
+            }
+
+            return;
+        }
+
+        var arrived = _drive is null;
+        _drive = match;
+        _removed = false;
+        if (arrived && Activity == Activity.None)
+        {
+            Attention?.Invoke();
+            await CheckDriveAsync();
+        }
+    }
+
+    private void WaitForDrive(Guid backupId, Func<Task> carryOn)
+    {
+        _waitingFor = backupId;
+        _whenDriveReturns = carryOn;
+        LookForDrives();
+    }
+
+    /// <summary>Says what's new since last time, and offers to save it.</summary>
+    private async Task CheckDriveAsync()
+    {
+        if (_drive is not { } drive || FindStore(drive) is not { } store)
+        {
+            return;
+        }
+
+        _checking?.Cancel();
+        var checking = _checking = new CancellationTokenSource();
+        _settings.Update(s => s with { LastAskedUtc = DateTime.UtcNow });
+        var interrupted = Settings.BackupRunning;
+        Show(new HomeState(Look.Ready, "Your backup drive is connected", "Checking what has changed since last time.", BackUpButton(interrupted ? "Carry on" : "Back up now"), NotNow));
+        try
+        {
+            var (changes, problems) = await Task.Run(() =>
+                new BackupEngine(store, Computer.EngineOptionsFor(drive)).Preview(Computer.SourcesFor(Settings), checking.Token));
+            if (checking.IsCancellationRequested || Activity != Activity.None)
+            {
+                return;
+            }
+
+            if (changes.Total == 0 && problems.Count == 0)
+            {
+                _settings.Update(s => s with { LastBackupUtc = DateTime.UtcNow, BackupRunning = false });
+                Show(new HomeState(Look.Done, "Everything is already backed up", "Nothing has changed since last time. Remove the drive safely before you unplug it.", RemoveButton));
+                return;
+            }
+
+            var are = changes.Total == 1 ? "is" : "are";
+            var detail = interrupted ? $"Your last backup didn't finish, but nothing was lost. {Wording.Files(changes.Total)} {are} left to save."
+                : changes.Total == 0 ? "No files have changed, but some folders couldn't be checked."
+                : Settings.LastBackupUtc is { } last ? $"{Wording.Files(changes.Total)} {are} new or {(changes.Total == 1 ? "has" : "have")} changed since your last backup {Wording.When(last, DateTime.UtcNow)}."
+                : $"{Wording.Files(changes.Total)} {are} ready to be saved.";
+            Show(State with { Detail = detail });
+        }
+        catch (OperationCanceledException)
+        {
+            // The drive went, or a backup started.
+        }
+        catch (Exception e)
+        {
+            // Not worth stopping for: the backup itself will say what's wrong.
+            Log.Write("Couldn't check for changes", e);
+            if (Activity == Activity.None && !checking.IsCancellationRequested)
+            {
+                Show(State with { Detail = "Back up now to save anything that has changed." });
+            }
+        }
+    }
+
+    private HomeButton NotNow => new("Not now", () =>
+    {
+        _checking?.Cancel();
+        Show(new HomeState(Look.Calm, "Not backed up yet", "You can start whenever you like while the drive is plugged in.", BackUpButton()));
+        HideRequested?.Invoke();
+    });
+
+    private void ShowResult(BackupResult result)
+    {
+        var words = Wording.ForOutcome(result);
+        var state = result.Outcome switch
+        {
+            BackupOutcome.Finished when result.EverythingSaved => new HomeState(Look.Done, words.Title, words.Detail, RemoveButton),
+            BackupOutcome.Finished => new HomeState(Look.Attention, words.Title, words.Detail, BackUpButton("Try again"), RemoveButton),
+            BackupOutcome.Stopped => new HomeState(Look.Calm, words.Title, words.Detail, BackUpButton("Carry on"), RemoveButton),
+            BackupOutcome.DriveUnplugged => new HomeState(Look.Attention, words.Title, words.Detail, Secondary: new HomeButton("Finish later", () =>
+            {
+                _whenDriveReturns = null;
+                Show(NoDriveState());
+            })),
+            BackupOutcome.NotEnoughSpace => new HomeState(Look.Attention, words.Title,
+                words.Detail + (result.OlderVersionsSize > 0 ? $" Older versions of your files take up {Wording.Size(result.OlderVersionsSize)} and can be cleared." : " You could back up fewer folders, or use a bigger drive."),
+                result.OlderVersionsSize > 0 ? new HomeButton("Clear older versions", () => _ = ClearOlderVersionsAsync(result.OlderVersionsSize)) : BackUpButton("Try again"),
+                new HomeButton("Change folders", () => ChangeFolders())),
+            BackupOutcome.ManyFilesChanged => new HomeState(Look.Attention, words.Title, words.Detail,
+                new HomeButton("Don't save yet", () => Show(new HomeState(Look.Calm, "Nothing was saved", "Your earlier backup is untouched. Ask someone to look at your files before backing up again.", BackUpButton()))),
+                new HomeButton("Save them anyway", () => _ = BackUpAsync(saveUnusualChanges: true))),
+            _ => new HomeState(Look.Attention, words.Title, words.Detail, BackUpButton("Try again")),
+        };
+        Show(state with { Problems = result.Problems });
+        Attention?.Invoke();
+        if (result.Outcome == BackupOutcome.DriveUnplugged)
+        {
+            WaitForDrive(Settings.BackupId!.Value, () => BackUpAsync());
+        }
+    }
+
+    private void ShowRecovered(RecoveryResult result, Guid backupId, bool everything, Func<Task> again, Action finished)
+    {
+        var where = everything ? "Your files are back in their usual folders." : "They're in the \"Recovered files\" folder on your Desktop.";
+        var kept = result.KeptBoth > 0 ? $" {Wording.Files(result.KeptBoth)} on this PC {(result.KeptBoth == 1 ? "was" : "were")} different, so both were kept." : "";
+        var done = new HomeButton("Finish", finished);
+        var open = new HomeButton("Show me the files", () => OpenFolder(AppPaths.RecoveredFiles));
+        Show(result.Outcome switch
+        {
+            BackupOutcome.Finished when result.Problems.Count == 0 && result.Recovered == 0 => new HomeState(Look.Done, "Your files are already here", "Everything you picked is already on this PC.", done),
+            BackupOutcome.Finished when result.Problems.Count == 0 => new HomeState(Look.Done, $"{Wording.Files(result.Recovered)} brought back", where + kept,
+                done, Directory.Exists(AppPaths.RecoveredFiles) ? open : null),
+            BackupOutcome.Finished => new HomeState(Look.Attention, "Most of your files are back", $"{Wording.Files(result.Problems.Count)} had a problem. {where}{kept}", done, new HomeButton("Try again", () => _ = again())),
+            BackupOutcome.NotEnoughSpace => new HomeState(Look.Attention, "This PC is too full", $"Your files need {Wording.Size(result.BytesNeeded)} but only {Wording.Size(result.BytesFree)} is free on this PC. Nothing was changed.", done, new HomeButton("Try again", () => _ = again())),
+            BackupOutcome.DriveUnplugged => new HomeState(Look.Attention, "The drive was unplugged", $"{Wording.Files(result.Recovered)} brought back so far. Plug the drive back in to carry on.", Secondary: new HomeButton("Finish later", () =>
+            {
+                _whenDriveReturns = null;
+                finished();
+            })),
+            _ => new HomeState(Look.Calm, "Stopped", $"{Wording.Files(result.Recovered)} brought back so far. Your backup is unchanged.", new HomeButton("Carry on", () => _ = again()), done),
+        } with { Problems = result.Problems });
+        Attention?.Invoke();
+        if (result.Outcome == BackupOutcome.DriveUnplugged)
+        {
+            WaitForDrive(backupId, again);
+        }
+    }
+
+    public static void OpenFolder(string folder)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true })?.Dispose();
+        }
+        catch (System.ComponentModel.Win32Exception e)
+        {
+            Log.Write("Couldn't open a folder", e);
+        }
+    }
+
+    private async Task ClearOlderVersionsAsync(long size)
+    {
+        var answer = await Ask(new Question("Clear older versions?", $"This frees {Wording.Size(size)}. The newest copy of every file stays on the drive, but you won't be able to go back to how files used to be. This can't be undone.", "Keep them", "Clear older versions"));
+        if (answer != "Clear older versions" || _drive is not { } drive || FindStore(drive) is not { } store)
+        {
+            return;
+        }
+
+        Begin(Activity.Saving, new HomeState(Look.Saving, "Making room", "Clearing older versions. Keep the drive plugged in.") { Fraction = 0 });
+        try
+        {
+            await Task.Run(() =>
+            {
+                using var reserved = store.Reserve();
+                store.ClearOlderVersions();
+            });
+        }
+        catch (Exception e)
+        {
+            End();
+            Show(new HomeState(Look.Attention, "Couldn't make room", "The older versions couldn't be cleared. Your newest copies are safe. Check the drive is plugged in, then try again.", BackUpButton("Try again")));
+            await ReportAsync(AlertKind.BackupFailed, e);
+            return;
+        }
+
+        End();
+        await BackUpAsync();
+    }
+
+    /// <summary>Asks for the password if this PC doesn't have it, for example after signing in to Windows was reset.</summary>
+    private async Task<bool> TryUnlockAsync(BackupStore store)
+    {
+        if (store.Info.Lock is not { } backupLock || Computer.Unprotect(Settings.ProtectedKey) is not null)
+        {
+            return true;
+        }
+
+        var key = await AskForKeyAsync(backupLock);
+        if (key is not null)
+        {
+            _settings.Update(s => s with { ProtectedKey = Computer.Protect(key) });
+        }
+
+        return key is not null;
+    }
+
+    public async Task<byte[]?> AskForKeyAsync(BackupLock backupLock)
+    {
+        var detail = "Enter the password you chose for this backup, or the recovery code you were given.";
+        while (await Ask(new Question("This backup has a password", detail, "Cancel", "Unlock", AskForPassword: true)) is { } typed && typed != "Cancel")
+        {
+            if (await Task.Run(() => backupLock.TryOpen(typed)) is { } key)
+            {
+                return key;
+            }
+
+            detail = "That isn't the right password or recovery code. Check it and try again.";
+        }
+
+        return null;
+    }
+
+    private BackupStore? FindStore(BackupDrive drive) => drive.Backups.FirstOrDefault(b => b.Info.Id == Settings.BackupId);
+
+    private HomeState NoDriveState()
+    {
+        if (Settings.LastBackupUtc is not { } last)
+        {
+            return new HomeState(Look.Calm, "Ready for your first backup", "Plug in your backup drive to begin.");
+        }
+
+        var days = (DateTime.UtcNow - last).Days;
+        return days >= Reminders.RemindAfter.Days
+            ? new HomeState(Look.Attention, $"It's been {days / 7} weeks since your last backup", "Plug in your backup drive to save anything new.")
+            : new HomeState(Look.Calm, $"Last backed up {Wording.When(last, DateTime.UtcNow)}", "Plug in your backup drive whenever you want to back up again.");
+    }
+
+    private void Show(HomeState state)
+    {
+        State = state;
+        StateChanged?.Invoke();
+    }
+
+    private void Begin(Activity activity, HomeState state)
+    {
+        _checking?.Cancel();
+        _whenDriveReturns = null;
+        Activity = activity;
+        _stop = new CancellationTokenSource();
+        _progress = new LatestProgress();
+        Computer.StayAwake(true);
+        Show(state);
+        _progressTimer.Start();
+    }
+
+    private void End()
+    {
+        _progressTimer.Stop();
+        Computer.StayAwake(false);
+        Activity = Activity.None;
+        _stop?.Dispose();
+        _stop = null;
+    }
+
+    private void ShowProgress()
+    {
+        if (_progress is not { Latest: { } latest } progress || Activity == Activity.None)
+        {
+            return;
+        }
+
+        if (_stop?.IsCancellationRequested == true)
+        {
+            Show(State with { Title = "Stopping safely", Detail = "Finishing the current file.", Secondary = null });
+        }
+        else if (latest.Phase == BackupPhase.Checking)
+        {
+            Show(State with { Detail = "Checking what needs copying. Keep the drive plugged in." });
+        }
+        else if (latest.Phase == BackupPhase.Finishing || latest.FilesTotal == 0)
+        {
+            Show(State with { Detail = "Nearly done. Keep the drive plugged in.", Fraction = 1 });
+        }
+        else
+        {
+            var left = progress.TimeLeft is { } time ? $" {Wording.TimeLeft(time)}." : "";
+            Show(State with
+            {
+                Detail = $"{latest.FilesDone:N0} of {Wording.Files(latest.FilesTotal)}.{left} Keep the drive plugged in.",
+                Fraction = latest.BytesTotal == 0 ? (double)latest.FilesDone / latest.FilesTotal : Math.Clamp((double)latest.BytesDone / latest.BytesTotal, 0, 1),
+            });
+        }
+    }
+
+    /// <summary>Reminders, alerts and updates. Runs every few minutes and is careful to do nothing during a backup.</summary>
+    private async void RegularCheck()
+    {
+        try
+        {
+            var now = DateTime.UtcNow;
+            if (Activity == Activity.None)
+            {
+                if (_drive is not null && !IsWindowOpen() && Reminders.ShouldAskAgain(Settings, now))
+                {
+                    await AskAboutChangesAsync();
+                }
+                else if (Reminders.ShouldRemind(Settings, _drive is not null, now))
+                {
+                    _settings.Update(s => s with { LastReminderUtc = now });
+                    Show(NoDriveState());
+                    Notice?.Invoke(State.Title, State.Detail);
+                }
+            }
+
+            if (Reminders.ShouldAlertOverdue(Settings, now))
+            {
+                _settings.Update(s => s with { LastOverdueAlertUtc = now });
+                await _alerts.AddAsync(Alert.ForOverdue((now - (Settings.LastBackupUtc ?? Settings.SetUpUtc!.Value)).Days, now));
+            }
+
+            await _alerts.SendWaitingAsync();
+            if (now - _lastUpdateCheck > TimeSpan.FromHours(20))
+            {
+                _lastUpdateCheck = now;
+                await Updater.PrepareAsync();
+            }
+
+            if (Updater.IsReady && Activity == Activity.None && !IsWindowOpen() && _whenDriveReturns is null)
+            {
+                Updater.InstallAndRestart("--background", "--updated");
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Write("A regular check failed", e);
+        }
+    }
+
+    /// <summary>The drive has been left plugged in: only interrupt if something has changed.</summary>
+    private async Task AskAboutChangesAsync()
+    {
+        await CheckDriveAsync();
+        if (State.Look == Look.Ready)
+        {
+            Attention?.Invoke();
+        }
+    }
+
+    /// <summary>Keeps the newest progress for the window to read, so a fast backup doesn't flood it.</summary>
+    private sealed class LatestProgress : IProgress<BackupProgress>
+    {
+        private long _savingSince;
+
+        public BackupProgress? Latest { get; private set; }
+
+        /// <summary>An estimate once there's enough to go on.</summary>
+        public TimeSpan? TimeLeft
+        {
+            get
+            {
+                var elapsed = TimeSpan.FromMilliseconds(Environment.TickCount64 - _savingSince);
+                return Latest is { Phase: BackupPhase.Saving, BytesDone: > 0 } p && elapsed > TimeSpan.FromSeconds(4)
+                    ? elapsed * ((double)(p.BytesTotal - p.BytesDone) / p.BytesDone)
+                    : null;
+            }
+        }
+
+        public void Report(BackupProgress value)
+        {
+            if (value.Phase == BackupPhase.Saving && Latest?.Phase != BackupPhase.Saving)
+            {
+                _savingSince = Environment.TickCount64;
+            }
+
+            Latest = value;
+        }
+    }
+}

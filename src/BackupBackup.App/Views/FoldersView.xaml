@@ -1,0 +1,24 @@
+<UserControl x:Class="BackupBackup.App.Views.FoldersView" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{DynamicResource Paper}">
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Padding="44,16,44,24">
+            <Button Style="{StaticResource MainButton}" Content="Done" HorizontalAlignment="Left" Click="OnDone" />
+        </Border>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+            <StackPanel Margin="44,36,44,12" MaxWidth="700" HorizontalAlignment="Left">
+                <TextBlock Style="{StaticResource Title}" Text="What to back up" />
+                <TextBlock Style="{StaticResource Body}" Text="Ticked folders are saved each time you back up." Margin="0,0,0,16" />
+                <ContentControl x:Name="Folders" Focusable="False" />
+
+                <TextBlock x:Name="ProgramsHeading" Style="{StaticResource Heading}" Text="Programs" Margin="0,34,0,8" />
+                <ContentControl x:Name="Programs" Focusable="False" />
+
+                <TextBlock Style="{StaticResource Heading}" Text="Help from someone else" Margin="0,34,0,8" />
+                <ContentControl x:Name="Support" Focusable="False" />
+                <TextBlock x:Name="About" FontSize="16" Margin="0,30,0,12" />
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

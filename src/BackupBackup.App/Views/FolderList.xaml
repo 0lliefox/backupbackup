@@ -1,0 +1,9 @@
+<UserControl x:Class="BackupBackup.App.Views.FolderList" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <StackPanel x:Name="Rows" />
+        <TextBlock x:Name="Problem" Style="{StaticResource Body}" Foreground="{DynamicResource Warning}" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive" />
+        <Button Style="{StaticResource OtherButton}" Content="Add another folder" HorizontalAlignment="Left" Margin="0,14,0,0" Click="OnAdd" />
+    </StackPanel>
+</UserControl>
