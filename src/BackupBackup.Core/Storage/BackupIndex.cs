@@ -39,7 +39,18 @@ public sealed class BackupIndex : IDisposable
         index.Load();
         index._journal = new FileStream(index._journalPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
         index._journal.Seek(0, SeekOrigin.End);
+
+        // Start on a fresh line, so a record cut short by a crash can't spoil the next one.
+        index._journal.Write("\n"u8);
         return index;
+    }
+
+    /// <summary>Reads the index without changing anything on the drive.</summary>
+    public static IReadOnlyDictionary<string, IndexEntry> Read(string dataFolder)
+    {
+        using var index = new BackupIndex(dataFolder);
+        index.Load();
+        return index._entries;
     }
 
     public void Begin(PendingReplace replace)
@@ -91,13 +102,11 @@ public sealed class BackupIndex : IDisposable
             return;
         }
 
-        var intact = true;
         foreach (var text in File.ReadLines(_journalPath, Encoding.UTF8))
         {
             // Each line carries its own checksum, so a torn or damaged line is ignored.
             if (ParseLine(text) is not { } line)
             {
-                intact = false;
                 continue;
             }
 
@@ -115,12 +124,6 @@ public sealed class BackupIndex : IDisposable
                     _pending.Remove(line.Key);
                     break;
             }
-        }
-
-        if (!intact)
-        {
-            // Start new records on a fresh line rather than joining them to a torn one.
-            File.AppendAllText(_journalPath, "\n");
         }
     }
 

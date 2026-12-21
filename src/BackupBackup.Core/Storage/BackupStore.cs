@@ -8,7 +8,8 @@ namespace BackupBackup.Core.Storage;
 public sealed record StoreInfo(int Format, Guid Id, Guid OwnerId, string ComputerName, string UserName, DateTime CreatedUtc, BackupLock? Lock);
 
 /// <summary>Records where a folder on the drive came from, so it can be put back.</summary>
-public sealed record SavedSource(string DriveFolder, string OriginalPath, SourceKind Kind, string? KnownFolder, string? Program);
+/// <param name="InProfile">The path within the person's own folder, or null if it was somewhere else.</param>
+public sealed record SavedSource(string DriveFolder, string OriginalPath, SourceKind Kind, string? KnownFolder, string? InProfile, string? Program);
 
 public sealed record StoredFile(string Key, string FullPath, long StoredSize, DateTime ModifiedUtc);
 
@@ -158,13 +159,16 @@ public sealed class BackupStore
         AtomicFile.Read(SourcesPath, text => JsonSerializer.Deserialize<List<SavedSource>>(text, CoreJson.Readable)) ?? [];
 
     /// <summary>Adds to the record rather than replacing it, because removed folders stay on the drive.</summary>
-    public void RememberSources(IEnumerable<BackupSource> sources)
+    public void RememberSources(IEnumerable<BackupSource> sources, string? profileFolder)
     {
         var known = ReadSources().ToDictionary(s => s.DriveFolder, PathNames.Comparer);
         var changed = false;
         foreach (var source in sources)
         {
-            var saved = new SavedSource(source.DriveFolder, source.Path, source.Kind, source.KnownFolder, source.Program);
+            var inProfile = profileFolder is not null && PathNames.IsSameOrInside(source.Path, profileFolder)
+                ? PathNames.ToKey(Path.GetRelativePath(profileFolder, source.Path))
+                : null;
+            var saved = new SavedSource(source.DriveFolder, source.Path, source.Kind, source.KnownFolder, inProfile, source.Program);
             changed |= !known.TryGetValue(saved.DriveFolder, out var before) || before != saved;
             known[saved.DriveFolder] = saved;
         }

@@ -22,7 +22,14 @@ public sealed record BackupSource(
     string? Program = null);
 
 /// <summary>Files that can only be copied safely while a program is closed.</summary>
-public sealed record ProgramFileRule(string Program, string[] Processes, string[] FileNames);
+/// <param name="Names">File or folder names, with wildcards. Empty means everything belonging to the program.</param>
+/// <param name="Anywhere">Applies in every folder, not only in the program's own.</param>
+public sealed record ProgramFileRule(string Program, string[] Processes, string[] Names, bool Anywhere = false)
+{
+    public bool Covers(SourceFile file) =>
+        (Anywhere || file.Program == Program)
+        && (Names.Length == 0 || file.Key.Split('/').Any(part => Scanner.Matches(Names, part)));
+}
 
 public sealed record SourceFile(string Key, string FullPath, long Size, DateTime ModifiedUtc, bool OnlineOnly, string? Program);
 
@@ -37,6 +44,7 @@ public enum ProblemKind
     TooBigForDrive,
     CouldNotRead,
     CouldNotSave,
+    Damaged,
 }
 
 /// <summary>One file or folder that wasn't saved. The path is shown on screen but never leaves the PC.</summary>
@@ -97,6 +105,9 @@ public sealed record EngineOptions
     public long SpaceToLeaveFree { get; init; } = 200L * 1024 * 1024;
 
     public Func<DateTime> Now { get; init; } = () => DateTime.Now;
+
+    /// <summary>The person's own folder, for example "C:\Users\Sam", so folders inside it can be matched up on another PC.</summary>
+    public string? ProfileFolder { get; init; }
 
     /// <summary>Called between the steps of saving a file, so tests can stop the program at each one.</summary>
     public Action<string>? Checkpoint { get; init; }

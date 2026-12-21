@@ -13,13 +13,12 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
     private const int CloudFileErrorsFrom = 358;
     private const int CloudFileErrorsTo = 404;
 
-    /// <summary>Counts what a backup would save, without saving anything.</summary>
-    public ChangeFinder.Changes Preview(IReadOnlyList<BackupSource> sources, CancellationToken cancel = default) =>
+    /// <summary>Works out what a backup would save, without saving anything.</summary>
+    public (ChangeFinder.Changes Changes, IReadOnlyList<FileProblem> Problems) Preview(IReadOnlyList<BackupSource> sources, CancellationToken cancel = default) =>
         OnDrive(() =>
         {
-            using var reserved = store.Reserve();
-            using var index = BackupIndex.Open(store.DataFolder);
-            return Compare(Scanner.Scan(sources, cancel).Files, index);
+            var (files, problems) = Scanner.Scan(sources, cancel);
+            return (Compare(files, BackupIndex.Read(store.DataFolder)), (IReadOnlyList<FileProblem>)problems);
         });
 
     /// <param name="saveUnusualChanges">Go ahead even though a surprising number of files have changed.</param>
@@ -65,11 +64,11 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
         using var index = BackupIndex.Open(store.DataFolder);
         var saver = new FileSaver(store, index, options, dataKey);
         saver.SettleUnfinished();
-        store.RememberSources(sources);
+        store.RememberSources(sources, options.ProfileFolder);
 
         var (files, problems) = Scanner.Scan(sources, cancel);
         tally.Problems.AddRange(problems);
-        var changes = Compare(files, index);
+        var changes = Compare(files, index.Entries);
         foreach (var file in changes.AlreadyThere)
         {
             index.Saved(file.Key, new IndexEntry(file.Size, file.ModifiedUtc, null), durable: false);
@@ -140,10 +139,10 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
         return tally.Result(BackupOutcome.Finished);
     }
 
-    private ChangeFinder.Changes Compare(IEnumerable<SourceFile> files, BackupIndex index)
+    private ChangeFinder.Changes Compare(IEnumerable<SourceFile> files, IReadOnlyDictionary<string, IndexEntry> index)
     {
         var onDrive = store.ListFiles().ToDictionary(f => f.Key, PathNames.Comparer);
-        return ChangeFinder.Compare(files, onDrive, index.Entries, store.StoredSize);
+        return ChangeFinder.Compare(files, onDrive, index, store.StoredSize);
     }
 
     /// <summary>Weeds out files that can't be saved right now, noting why.</summary>
@@ -161,9 +160,7 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
             return false;
         }
 
-        var name = Path.GetFileName(file.FullPath);
-        var rule = options.ProgramFiles.FirstOrDefault(r => (r.Program == file.Program && r.FileNames.Length == 0) || Scanner.Matches(r.FileNames, name));
-        if (rule is not null && rule.Processes.Any(options.IsRunning))
+        if (options.ProgramFiles.FirstOrDefault(r => r.Covers(file) && r.Processes.Any(options.IsRunning)) is { } rule)
         {
             tally.Problems.Add(new FileProblem(ProblemKind.ProgramOpen, file.FullPath, rule.Program));
             return false;

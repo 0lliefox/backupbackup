@@ -22,6 +22,13 @@ public static class EncryptedFile
     public static long StoredSize(long plainSize) =>
         HeaderSize + plainSize + TagSize * Math.Max(1, (plainSize + BlockSize - 1) / BlockSize);
 
+    public static long PlainSize(long storedSize)
+    {
+        var sealedBytes = Math.Max(0, storedSize - HeaderSize);
+        var blocks = Math.Max(1, (sealedBytes + BlockSize + TagSize - 1) / (BlockSize + TagSize));
+        return Math.Max(0, sealedBytes - blocks * TagSize);
+    }
+
     public static Stream CreateWriter(Stream output, byte[] dataKey) => new Writer(output, dataKey);
 
     public static Stream CreateReader(Stream input, byte[] dataKey) => new Reader(input, dataKey);
