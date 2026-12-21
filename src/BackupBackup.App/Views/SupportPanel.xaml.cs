@@ -47,7 +47,7 @@ internal sealed partial class SupportPanel : UserControl
         Code.Text = SupportCode.Create();
         if (TrySave())
         {
-            Say("Install the free ntfy app on the helper's phone, and subscribe to this code as a topic. Then send a test message.");
+            Say("Now scan the code below with the helper's phone, then send a test message.");
         }
     }
 
@@ -65,7 +65,37 @@ internal sealed partial class SupportPanel : UserControl
         Test.IsEnabled = true;
     }
 
-    private void ShowTest() => Test.Visibility = _controller.SupportCodeText is null ? Visibility.Collapsed : Visibility.Visible;
+    private void ShowTest()
+    {
+        var code = _controller.SupportCodeText;
+        Test.Visibility = code is null ? Visibility.Collapsed : Visibility.Visible;
+        QrArea.Visibility = code is null ? Visibility.Collapsed : Visibility.Visible;
+        if (code is not null)
+        {
+            Qr.Source = Picture(SupportCode.QrCode(code));
+        }
+    }
+
+    /// <summary>One pixel per square, with a quiet border. The image is scaled up without blurring.</summary>
+    private static System.Windows.Media.Imaging.BitmapSource Picture(bool[,] squares)
+    {
+        const int Border = 4;
+        var size = squares.GetLength(0) + Border * 2;
+        var pixels = new byte[size * size];
+        for (var y = 0; y < size; y++)
+        {
+            for (var x = 0; x < size; x++)
+            {
+                var (row, column) = (y - Border, x - Border);
+                var dark = row >= 0 && column >= 0 && row < size - Border * 2 && column < size - Border * 2 && squares[row, column];
+                pixels[y * size + x] = dark ? (byte)0 : (byte)255;
+            }
+        }
+
+        var picture = System.Windows.Media.Imaging.BitmapSource.Create(size, size, 96, 96, System.Windows.Media.PixelFormats.Gray8, null, pixels, size);
+        picture.Freeze();
+        return picture;
+    }
 
     private void Say(string text)
     {

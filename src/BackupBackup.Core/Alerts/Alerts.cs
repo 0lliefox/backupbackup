@@ -46,7 +46,7 @@ public sealed record Alert(AlertKind Kind, string Code, int Saved, int Total, IR
                 new(AlertKind.BackupFailed, result.Outcome.ToString(), result.FilesSaved, result.FilesToSave, counts, null, now),
 
             // Open programs and files in use sort themselves out next time.
-            BackupOutcome.Finished when result.FilesRepaired > 0 || result.Problems.Any(p => p.Kind == ProblemKind.Damaged) =>
+            BackupOutcome.Finished when result.FilesRepaired > 0 || result.Problems.Any(p => p.Kind is ProblemKind.Damaged or ProblemKind.MissingFromDrive) =>
                 new(AlertKind.DriveDamaged, "Damaged", result.FilesRepaired, result.FilesVerified, counts, null, now),
             BackupOutcome.Finished when result.Problems.Any(p => p.Kind is not (ProblemKind.ProgramOpen or ProblemKind.InUse or ProblemKind.KeptChanging or ProblemKind.OnlineOnly)) =>
                 new(AlertKind.FilesNotSaved, "Finished", result.FilesSaved, result.FilesToSave, counts, null, now),
@@ -63,7 +63,7 @@ public sealed record Alert(AlertKind Kind, string Code, int Saved, int Total, IR
             AlertKind.BackupFailed => "A backup couldn't finish.",
             AlertKind.FilesNotSaved => "A backup finished, but some files weren't saved.",
             AlertKind.RecoveryFailed => "Getting files back didn't work.",
-            AlertKind.DriveDamaged => $"The backup drive may be wearing out. A check found damaged files and saved {Saved} again.",
+            AlertKind.DriveDamaged => $"A check of the backup drive found damaged or missing files. {Saved} saved again.",
             _ => $"No backup for {Days} days.",
         });
         if (Kind is not (AlertKind.Test or AlertKind.Overdue))
@@ -113,6 +113,27 @@ public static partial class SupportCode
     public static string Create() => "backup-" + RandomNumberGenerator.GetString("abcdefghjkmnpqrstuvwxyz23456789", 24);
 
     public static bool IsValid(string code) => Allowed().IsMatch(code);
+
+    /// <summary>A link the ntfy Android app opens straight to the topic, subscribing to it. Shown as a QR code.</summary>
+    public static string PhoneLink(string code) => $"ntfy://ntfy.sh/{code}?display=Backup+Backup";
+
+    /// <summary>The squares of a QR code for the link, true for dark.</summary>
+    public static bool[,] QrCode(string code)
+    {
+        using var generator = new QRCoder.QRCodeGenerator();
+        using var data = generator.CreateQrCode(PhoneLink(code), QRCoder.QRCodeGenerator.ECCLevel.M);
+        var rows = data.ModuleMatrix;
+        var squares = new bool[rows.Count, rows.Count];
+        for (var y = 0; y < rows.Count; y++)
+        {
+            for (var x = 0; x < rows.Count; x++)
+            {
+                squares[y, x] = rows[y][x];
+            }
+        }
+
+        return squares;
+    }
 
     [GeneratedRegex("^[A-Za-z0-9_-]{16,64}$")]
     private static partial Regex Allowed();

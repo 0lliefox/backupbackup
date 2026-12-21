@@ -6,6 +6,7 @@ using BackupBackup.App.Windows;
 using BackupBackup.Core;
 using BackupBackup.Core.Engine;
 using BackupBackup.Core.Programs;
+using BackupBackup.Core.Recovery;
 using BackupBackup.Core.Security;
 using BackupBackup.Core.Settings;
 using BackupBackup.Core.Storage;
@@ -20,6 +21,7 @@ internal sealed partial class SetupView : UserControl, IDisposable
     {
         Drive,
         Existing,
+        AlreadyOnDrive,
         Folders,
         Programs,
         Password,
@@ -86,6 +88,9 @@ internal sealed partial class SetupView : UserControl, IDisposable
                 break;
             case Page.Existing:
                 ShowExisting();
+                break;
+            case Page.AlreadyOnDrive:
+                ShowAlreadyOnDrive();
                 break;
             case Page.Folders:
                 Say("What would you like to back up?", "These folders usually hold everything that matters. Untick any you don't need.");
@@ -169,6 +174,109 @@ internal sealed partial class SetupView : UserControl, IDisposable
     }
 
     private bool _recoverFirst;
+    private DriveScan? _scan;
+    private List<(DriveFolder Folder, CheckBox Box)> _suggested = [];
+
+    /// <summary>Looks at files already on the drive before the first backup. Skips the page if there are none.</summary>
+    private async Task<Page> LookAtDriveAsync()
+    {
+        var drive = _drive!;
+        Say("Looking at your drive", $"Checking what's already on {drive.Name}. This can take a minute if it holds a lot.");
+        Step.Content = null;
+        Next.IsEnabled = false;
+        var places = new List<string> { Computer.ProfileFolder };
+        places.AddRange(DriveInfo.GetDrives()
+            .Where(d => d.DriveType == DriveType.Fixed && d.IsReady && !d.Name.Equals(drive.Root, StringComparison.OrdinalIgnoreCase)
+                && !d.Name.Equals(Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase))
+            .Select(d => d.Name));
+        var chosen = _folders.Folders.Select(Computer.PathOf).ToList();
+        try
+        {
+            _scan = await Task.Run(() => DriveContents.Scan(drive.Root, places, chosen, CancellationToken.None));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Write("Couldn't look at the drive", e);
+            _scan = null;
+        }
+        finally
+        {
+            Next.IsEnabled = true;
+        }
+
+        return _scan is { IsEmpty: false } ? Page.AlreadyOnDrive : Page.Folders;
+    }
+
+    private void ShowAlreadyOnDrive()
+    {
+        var scan = _scan!;
+        Say("Your drive already has some files", "They'll be left exactly where they are. Here's how they compare with this PC.");
+        var panel = new StackPanel();
+        var covered = scan.Folders.Where(f => f.Covered).ToList();
+        if (covered.Count > 0)
+        {
+            panel.Children.Add(Heading("Already included"));
+            panel.Children.Add(Paragraph(string.Join("\n", covered.Select(f => $"\"{f.Name}\": {f.OnPc:N0} of its files are in {Path.GetFileName(f.PcFolder!.TrimEnd('\\'))} on this PC, which will be backed up."))));
+        }
+
+        _suggested = [];
+        if (scan.Suggestions.Count > 0)
+        {
+            panel.Children.Add(Heading("Worth adding"));
+            foreach (var folder in scan.Suggestions)
+            {
+                var words = new StackPanel();
+                words.Children.Add(new TextBlock { Text = $"Also back up {folder.PcFolder}", FontSize = 17, TextWrapping = TextWrapping.Wrap });
+                words.Children.Add(new TextBlock { Text = $"Your drive's \"{folder.Name}\" folder has copies of {Wording.Files(folder.OnPc)} from here.", FontSize = 16, TextWrapping = TextWrapping.Wrap });
+                var box = new CheckBox { Content = words, IsChecked = true, Margin = new Thickness(0, 4, 0, 4) };
+                AutomationProperties.SetName(box, $"Also back up {folder.PcFolder}");
+                _suggested.Add((folder, box));
+                panel.Children.Add(box);
+            }
+        }
+
+        if (scan.OnlyOnDrive.Count > 0)
+        {
+            var example = scan.OnlyOnDrive.GroupBy(f => Path.GetDirectoryName(f.RelativePath) ?? "").OrderByDescending(g => g.Count()).First().Key;
+            panel.Children.Add(Heading("Only on the drive"));
+            panel.Children.Add(Paragraph($"{Wording.Files(scan.OnlyOnDrive.Count)} ({Wording.Size(scan.OnlyOnDriveBytes)}) {(scan.OnlyOnDrive.Count == 1 ? "isn't" : "aren't")} on this PC, for example in \"{example.Replace('\\', '>').Replace(">", " > ")}\". {(scan.OnlyOnDrive.Count == 1 ? "It" : "They")} may have been deleted from here."));
+            var result = Paragraph("");
+            result.Visibility = Visibility.Collapsed;
+            var copy = Button("Copy them to this PC", () => CopyBackAsync(scan, result).Forget(), 0);
+            copy.HorizontalAlignment = HorizontalAlignment.Left;
+            copy.Margin = new Thickness(0, 12, 0, 0);
+            panel.Children.Add(copy);
+            panel.Children.Add(result);
+        }
+
+        if (scan.Incomplete)
+        {
+            panel.Children.Add(Paragraph("There were too many files to look at them all, so this is only part of the picture."));
+        }
+
+        Step.Content = panel;
+    }
+
+    private async Task CopyBackAsync(DriveScan scan, TextBlock result)
+    {
+        var destination = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), DriveContents.BroughtBackFolder);
+        result.Visibility = Visibility.Visible;
+        if (new DriveInfo(Path.GetPathRoot(destination)!).AvailableFreeSpace < scan.OnlyOnDriveBytes + 500L * 1024 * 1024)
+        {
+            result.Text = $"There isn't enough room on this PC for {Wording.Size(scan.OnlyOnDriveBytes)}. They're still safe on the drive.";
+            return;
+        }
+
+        Next.IsEnabled = false;
+        result.Text = "Copying. Keep the drive plugged in.";
+        var (copied, problems) = await Task.Run(() => DriveContents.CopyToPc(scan.OnlyOnDrive, destination, CancellationToken.None));
+        Next.IsEnabled = true;
+        result.Text = problems.Count == 0
+            ? $"Copied to the \"{DriveContents.BroughtBackFolder}\" folder on your Desktop. They'll be backed up too if you keep Desktop ticked."
+            : $"{Wording.Files(copied)} copied to the \"{DriveContents.BroughtBackFolder}\" folder on your Desktop, but {Wording.Files(problems.Count)} couldn't be. They're still on the drive.";
+    }
+
+    private TextBlock Heading(string text) => new() { Text = text, Style = (Style)FindResource("Heading"), Margin = new Thickness(0, 18, 0, 4) };
 
     private static bool IsFromHere(BackupStore store) =>
         store.Info.ComputerName.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase) && store.Info.UserName.Equals(Environment.UserName, StringComparison.OrdinalIgnoreCase);
@@ -312,7 +420,15 @@ internal sealed partial class SetupView : UserControl, IDisposable
         {
             case Page.Drive:
                 _carryOnWith = null;
-                return _drive is null ? null : _drive.Backups.Count > 0 ? Page.Existing : Page.Folders;
+                return _drive is null ? null : _drive.Backups.Count > 0 ? Page.Existing : await LookAtDriveAsync();
+
+            case Page.AlreadyOnDrive:
+                foreach (var (folder, box) in _suggested.Where(s => s.Box.IsChecked == true))
+                {
+                    _folders.TryAdd(folder.PcFolder!);
+                }
+
+                return Page.Folders;
 
             case Page.Existing when _recoverFirst:
                 _controller.ShowRecovery();
@@ -325,7 +441,7 @@ internal sealed partial class SetupView : UserControl, IDisposable
                     return _key is null ? null : Page.Folders;
                 }
 
-                return Page.Folders;
+                return _carryOnWith is null ? await LookAtDriveAsync() : Page.Folders;
 
             case Page.Folders:
                 _found = await ProgramList.FindAsync(_folders.Folders);

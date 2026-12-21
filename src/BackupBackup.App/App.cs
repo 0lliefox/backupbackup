@@ -38,6 +38,8 @@ internal sealed class App : Application
         _controller.HideRequested += () => _window.Hide();
         _tray = new TrayIcon(_window.BringForward, () => QuitAsync().Forget());
         _controller.Notice += _tray.Notify;
+        _controller.StatusChanged += _tray.Show;
+        _tray.Show(_controller.Status);
 
         ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Dispatcher.BeginInvoke(_window.BringForward), null, Timeout.Infinite, executeOnlyOnce: false);
         if (!_inBackground || !_controller.Settings.IsSetUp)
@@ -57,6 +59,22 @@ internal sealed class App : Application
             Updater.StartedWell();
         };
         healthy.Start();
+
+        // Windows only registers the icon after it has appeared, so this waits a moment.
+        if (!_controller.Settings.TrayIconShown)
+        {
+            var show = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            var tries = 0;
+            show.Tick += (_, _) =>
+            {
+                if (Computer.ShowTrayIcon() || ++tries >= 6)
+                {
+                    show.Stop();
+                    _controller.SaveSettings(s => s with { TrayIconShown = true });
+                }
+            };
+            show.Start();
+        }
     }
 
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e)

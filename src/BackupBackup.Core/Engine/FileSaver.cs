@@ -179,6 +179,10 @@ internal sealed class FileSaver(BackupStore store, BackupIndex index, EngineOpti
             var older = NewVersionPath(key);
             Directory.CreateDirectory(Path.GetDirectoryName(older)!);
             Directory.Move(final, older);
+            foreach (var inside in index.Entries.Keys.Where(k => k.StartsWith(key + "/", PathNames.Comparison)).ToList())
+            {
+                index.Forget(inside);
+            }
         }
 
         var parts = key.Split('/');

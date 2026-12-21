@@ -24,8 +24,13 @@
                 <TextBlock x:Name="DriveText" Style="{StaticResource Body}" />
                 <Button Style="{StaticResource OtherButton}" Content="Use a different drive" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnChangeDrive" />
 
+                <TextBlock Style="{StaticResource Section}" Text="Reminders" />
+                <TextBlock Style="{StaticResource Body}" Text="If you haven't backed up for a while, a small message appears in the corner of the screen. It only comes during the day, and less often if you leave it." Margin="0,0,0,12" />
+                <WrapPanel x:Name="ReminderChoices" />
+
                 <TextBlock Style="{StaticResource Section}" Text="Checking your backup" />
                 <TextBlock x:Name="CheckText" Style="{StaticResource Body}" />
+                <Button x:Name="CheckNow" Style="{StaticResource OtherButton}" Content="Check now" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnCheckNow" />
 
                 <TextBlock Style="{StaticResource Section}" Text="Sounds" />
                 <CheckBox x:Name="PlaySounds" Content="Play a sound when a backup finishes or needs attention" />

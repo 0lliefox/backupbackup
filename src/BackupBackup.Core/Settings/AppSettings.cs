@@ -35,6 +35,9 @@ public sealed record AppSettings
 
     public bool StartWithWindows { get; init; } = true;
 
+    /// <summary>The icon has been moved out of the hidden icons once. After that it's left wherever the person puts it.</summary>
+    public bool TrayIconShown { get; init; }
+
     /// <summary>The locked copies of the backup's key, kept so a new drive can use the same password and recovery code.</summary>
     public BackupBackup.Core.Security.BackupLock? Lock { get; init; }
 
@@ -46,6 +49,14 @@ public sealed record AppSettings
     public DateTime? LastAskedUtc { get; init; }
 
     public DateTime? LastReminderUtc { get; init; }
+
+    /// <summary>How many days without a backup before a reminder. Zero means never.</summary>
+    public int ReminderDays { get; init; } = 14;
+
+    public int RemindersSinceBackup { get; init; }
+
+    /// <summary>Folders the app has already suggested after a backup, so each is only mentioned once.</summary>
+    public IReadOnlyList<string> MentionedFolders { get; init; } = [];
 
     public DateTime? LastOverdueAlertUtc { get; init; }
 
@@ -104,21 +115,40 @@ public sealed class SettingsFile(string path)
 /// <summary>Decides when to ask or remind. Each rule is about not nagging.</summary>
 public static class Reminders
 {
-    public static readonly TimeSpan RemindAfter = TimeSpan.FromDays(14);
-    public static readonly TimeSpan RemindEvery = TimeSpan.FromDays(3);
+    /// <summary>The choices offered, in days. Zero means never.</summary>
+    public static readonly IReadOnlyList<int> Choices = [7, 14, 30, 0];
+
     public static readonly TimeSpan OverdueAfter = TimeSpan.FromDays(30);
 
     /// <summary>When the drive is left plugged in: once a day at most, and not twice in one evening around midnight.</summary>
     public static bool ShouldAskAgain(AppSettings settings, DateTime nowUtc)
     {
         var last = Latest(settings.LastAskedUtc, settings.LastBackupUtc);
-        return last is null || (nowUtc - last.Value >= TimeSpan.FromHours(12) && nowUtc.ToLocalTime().Date > last.Value.ToLocalTime().Date);
+        return settings.ReminderDays > 0
+            && (last is null || (nowUtc - last.Value >= TimeSpan.FromHours(12) && nowUtc.ToLocalTime().Date > last.Value.ToLocalTime().Date));
     }
 
-    public static bool ShouldRemind(AppSettings settings, bool driveConnected, DateTime nowUtc) =>
-        settings.IsSetUp && !driveConnected
-        && nowUtc - (settings.LastBackupUtc ?? settings.SetUpUtc!.Value) >= RemindAfter
-        && (settings.LastReminderUtc is null || nowUtc - settings.LastReminderUtc.Value >= RemindEvery);
+    /// <summary>How long without a backup counts as too long. With reminders off, only the icon by the clock says so.</summary>
+    public static TimeSpan OverdueFor(AppSettings settings) => TimeSpan.FromDays(settings.ReminderDays > 0 ? settings.ReminderDays : 30);
+
+    public static bool IsOverdue(AppSettings settings, DateTime nowUtc) =>
+        settings.IsSetUp && nowUtc - (settings.LastBackupUtc ?? settings.SetUpUtc!.Value) >= OverdueFor(settings);
+
+    /// <summary>Reminders get further apart the longer they're ignored: after 3 days, then a week, then every 2 weeks.</summary>
+    public static bool ShouldRemind(AppSettings settings, bool driveConnected, DateTime nowUtc)
+    {
+        var gap = settings.RemindersSinceBackup switch
+        {
+            <= 1 => TimeSpan.FromDays(3),
+            2 => TimeSpan.FromDays(7),
+            _ => TimeSpan.FromDays(14),
+        };
+        return settings.ReminderDays > 0 && !driveConnected && IsOverdue(settings, nowUtc)
+            && (settings.LastReminderUtc is null || nowUtc - settings.LastReminderUtc.Value >= gap);
+    }
+
+    /// <summary>Nothing interrupts anyone early in the morning or late in the evening.</summary>
+    public static bool IsGoodTime(DateTime local) => local.Hour is >= 9 and < 20;
 
     public static bool ShouldAlertOverdue(AppSettings settings, DateTime nowUtc) =>
         settings.IsSetUp

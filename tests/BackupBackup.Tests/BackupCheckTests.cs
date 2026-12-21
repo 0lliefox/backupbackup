@@ -62,6 +62,32 @@ public sealed class BackupCheckTests : IDisposable
     }
 
     [Fact]
+    public void Check_now_checks_everything_even_when_no_check_is_due()
+    {
+        _folders.Write("letter.txt", "hello");
+        _folders.Write("photo.jpg", "beach");
+        _folders.Run(Options);
+        Damage("photo.jpg");
+
+        var result = new BackupEngine(_folders.Store, Options with { CheckNow = true }).Run(_folders.Sources);
+
+        Assert.Equal((2, 1), (result.FilesVerified, result.FilesRepaired));
+        Assert.NotNull(result.Totals!.LastCheckedUtc);
+    }
+
+    [Fact]
+    public void The_summary_counts_the_whole_backup()
+    {
+        _folders.Write("letter.txt", "hello");
+        _folders.Write("Trips/plan.txt", "beach!");
+
+        var result = _folders.Run(Options);
+
+        Assert.Equal((2, 11L, (DateTime?)null), (result.Totals!.Files, result.Totals.Bytes, result.Totals.LastCheckedUtc));
+        Assert.Equal("2 files saved. Your backup holds all 2 files (11 bytes) from your folders. Remove the drive safely before you unplug it.", Wording.ForOutcome(result).Detail);
+    }
+
+    [Fact]
     public void A_damaged_copy_the_pc_no_longer_has_is_reported_and_kept()
     {
         _folders.Write("photo.jpg", "beach");
@@ -74,6 +100,78 @@ public sealed class BackupCheckTests : IDisposable
         Assert.Equal(ProblemKind.Damaged, Assert.Single(result.Problems).Kind);
         Assert.True(File.Exists(_folders.Store.PathFor("Documents/photo.jpg")));
         Assert.Equal("Some saved files are damaged", Wording.ForOutcome(result).Title);
+    }
+
+    [Fact]
+    public void A_file_the_drive_cannot_read_is_dealt_with_and_the_rest_still_checked()
+    {
+        _folders.Write("a.txt", "a");
+        _folders.Write("b.txt", "b");
+        _folders.Write("c.txt", "c");
+        _folders.Run(Options);
+
+        BackupResult result;
+        using (new FileStream(_folders.Store.PathFor("Documents/b.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            result = new BackupEngine(_folders.Store, Options with { CheckNow = true }).Run(_folders.Sources);
+        }
+
+        // Windows won't let go of a file that's in use, so there it's reported. Elsewhere it's replaced.
+        Assert.Equal((BackupOutcome.Finished, true, 3), (result.Outcome, result.CheckFinished, result.FilesVerified));
+        Assert.Equal(1, result.FilesRepaired + result.Problems.Count(p => p.Kind == ProblemKind.Damaged));
+    }
+
+    [Fact]
+    public void A_file_gone_from_the_drive_and_the_pc_is_reported_once()
+    {
+        _folders.Write("kept.txt", "kept");
+        _folders.Write("photo.jpg", "beach");
+        _folders.Run(Options);
+        File.Delete(Path.Combine(_folders.Source, "photo.jpg"));
+        File.Delete(_folders.Store.PathFor("Documents/photo.jpg"));
+        var now = Options with { CheckNow = true };
+
+        var result = new BackupEngine(_folders.Store, now).Run(_folders.Sources);
+
+        Assert.Equal(ProblemKind.MissingFromDrive, Assert.Single(result.Problems).Kind);
+        Assert.Equal("Some files have gone from the drive", Wording.ForOutcome(result).Title);
+        Assert.True(new BackupEngine(_folders.Store, now).Run(_folders.Sources).EverythingSaved);
+    }
+
+    [Fact]
+    public void Unplugging_during_the_check_does_not_report_everything_as_missing()
+    {
+        _folders.Write("a.txt", "a");
+        _folders.Run(Options);
+        File.Delete(Path.Combine(_folders.Source, "a.txt"));
+        var stored = _folders.Store.PathFor("Documents/a.txt");
+        var connected = true;
+        var progress = new Progress(p =>
+        {
+            if (p.Phase == BackupPhase.Verifying && connected)
+            {
+                connected = false;
+                File.Move(stored, stored + ".away");
+            }
+        });
+
+        var result = new BackupEngine(_folders.Store, Options with { CheckNow = true, IsDriveConnected = () => connected }).Run(_folders.Sources, progress);
+
+        Assert.Empty(result.Problems);
+        Assert.False(result.CheckFinished);
+    }
+
+    [Fact]
+    public void A_clean_check_says_every_file_was_read_and_none_are_damaged()
+    {
+        _folders.Write("a.txt", "a");
+        _folders.Write("b.txt", "b");
+        _folders.Run(Options);
+
+        var words = Wording.ForOutcome(new BackupEngine(_folders.Store, Options with { CheckNow = true }).Run(_folders.Sources));
+
+        Assert.Equal("Everything is backed up and checked", words.Title);
+        Assert.StartsWith("All 2 files in your backup (2 bytes) were read back from the drive, and none are damaged.", words.Detail);
     }
 
     [Fact]

@@ -5,5 +5,10 @@
         <StackPanel x:Name="Rows" />
         <TextBlock x:Name="Problem" Style="{StaticResource Body}" Foreground="{DynamicResource Warning}" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive" />
         <Button Style="{StaticResource OtherButton}" Content="Add another folder" HorizontalAlignment="Left" Margin="0,14,0,0" Click="OnAdd" />
+        <StackPanel x:Name="SuggestionArea" Margin="0,24,0,0" Visibility="Collapsed">
+            <TextBlock Style="{StaticResource Heading}" Text="Not being backed up" Margin="0,0,0,4" />
+            <TextBlock Style="{StaticResource Body}" Text="These folders also have files of yours in them. Tick any you'd like to include." Margin="0,0,0,8" />
+            <StackPanel x:Name="Suggestions" />
+        </StackPanel>
     </StackPanel>
 </UserControl>

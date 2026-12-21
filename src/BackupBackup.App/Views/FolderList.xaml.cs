@@ -16,6 +16,7 @@ internal sealed partial class FolderList : UserControl
     private readonly bool _warn;
     private List<ChosenFolder> _folders;
     private bool _putting;
+    private int _looks;
 
     /// <param name="warn">Whether to confirm removals. Not needed during setup, when nothing has been saved yet.</param>
     public FolderList(AppController controller, IEnumerable<ChosenFolder> folders, bool warn)
@@ -25,6 +26,8 @@ internal sealed partial class FolderList : UserControl
         _folders = folders.ToList();
         InitializeComponent();
         ShowRows();
+        Loaded += (_, _) => ShowSuggestionsAsync().Forget();
+        Changed += () => ShowSuggestionsAsync().Forget();
     }
 
     public event Action? Changed;
@@ -110,6 +113,56 @@ internal sealed partial class FolderList : UserControl
         }
 
         Changed?.Invoke();
+    }
+
+    /// <summary>Lists other folders that hold someone's own files. Looking can take a moment, so it happens out of the way.</summary>
+    private async Task ShowSuggestionsAsync()
+    {
+        const int MostShown = 6;
+        var look = ++_looks;
+        var chosen = _folders.Select(Computer.PathOf).ToList();
+        var places = _controller.PersonalPlaces(BackupDrive ?? _controller.Drive?.Root);
+        var found = await Task.Run(() => FolderSuggestions.Find(places, chosen));
+        if (look != _looks || !IsLoaded)
+        {
+            return;
+        }
+
+        Suggestions.Children.Clear();
+        SuggestionArea.Visibility = found.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var folder in found.Take(MostShown))
+        {
+            var words = new StackPanel();
+            words.Children.Add(new TextBlock { Text = Path.GetFileName(folder.Path), FontSize = 17 });
+            words.Children.Add(new TextBlock { Text = $"{Wording.Files(folder.Files)}, {Wording.Size(folder.Bytes)}, in {folder.Path}", FontSize = 16, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = (System.Windows.Media.Brush)FindResource("BlueDark") });
+            var box = new CheckBox { Content = words, Margin = new Thickness(0, 2, 0, 2) };
+            AutomationProperties.SetName(box, $"Also back up {folder.Path}");
+            box.WhenToggled(ticked =>
+            {
+                if (ticked && !TryAdd(folder.Path))
+                {
+                    ShowProblem("That folder can't be added. Choose a folder inside it instead.");
+                }
+            });
+            Suggestions.Children.Add(box);
+        }
+
+        _controller.NoteMentioned(found);
+    }
+
+    /// <summary>Adds a folder suggested by the app. Returns false if it's already included or can't be used.</summary>
+    public bool TryAdd(string path)
+    {
+        var drive = BackupDrive ?? _controller.Drive?.Root;
+        if (FolderRules.Check(path, drive, Computer.WindowsFolders, Computer.AppDataFolder, _folders.Select(Computer.PathOf)) is not null)
+        {
+            return false;
+        }
+
+        _folders.Add(new ChosenFolder(AppSettings.UniqueDriveFolder(Path.GetFileName(path.TrimEnd('\\')), _folders), null, path));
+        ShowRows();
+        Changed?.Invoke();
+        return true;
     }
 
     private void OnAdd(object sender, RoutedEventArgs e)

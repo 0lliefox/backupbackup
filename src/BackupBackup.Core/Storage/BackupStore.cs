@@ -144,6 +144,20 @@ public sealed class BackupStore
                 .ToList();
     }
 
+    /// <summary>Counts the newest copy of each file. Sizes are of the files themselves, without the password protection.</summary>
+    public BackupTotals Totals()
+    {
+        int files = 0;
+        long bytes = 0;
+        foreach (var file in ListFiles())
+        {
+            files++;
+            bytes += IsLocked ? EncryptedFile.PlainSize(file.StoredSize) : file.StoredSize;
+        }
+
+        return new BackupTotals(files, bytes, CheckProgress.LastCheckedUtc(this));
+    }
+
     public long OlderVersionsSize() => ListOlderVersions().Sum(f => f.StoredSize);
 
     /// <summary>Removes every older version. The newest copies in "Files" are never touched.</summary>

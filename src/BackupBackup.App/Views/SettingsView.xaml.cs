@@ -1,8 +1,10 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using BackupBackup.App.Windows;
 using BackupBackup.Core;
 using BackupBackup.Core.Engine;
+using BackupBackup.Core.Settings;
 
 namespace BackupBackup.App.Views;
 
@@ -38,6 +40,7 @@ internal sealed partial class SettingsView : UserControl, IDisposable
                 SetStartWithWindowsAsync(on).Forget();
             }
         });
+        ShowReminders();
         VersionText.Text = $"This is version {Updater.Version}. Updates are checked for and installed by themselves.";
         if (controller.Updater.ReadyVersion is { } ready)
         {
@@ -52,6 +55,38 @@ internal sealed partial class SettingsView : UserControl, IDisposable
     private Action ChangeDrive { get; }
 
     public void Dispose() => _controller.DrivesChanged -= ShowDrive;
+
+    private void ShowReminders()
+    {
+        ReminderChoices.Children.Clear();
+        foreach (var days in Reminders.Choices)
+        {
+            var text = days switch
+            {
+                7 => "After a week",
+                14 => "After 2 weeks",
+                30 => "After a month",
+                _ => "Never",
+            };
+            var choice = new RadioButton { Content = text, GroupName = "reminders", IsChecked = _controller.Settings.ReminderDays == days, Margin = new Thickness(0, 0, 10, 10) };
+            AutomationProperties.SetName(choice, $"Remind me: {text}");
+            choice.Checked += (_, _) => SetRemindersAsync(days).Forget();
+            ReminderChoices.Children.Add(choice);
+        }
+    }
+
+    private async Task SetRemindersAsync(int days)
+    {
+        const string TurnOff = "Turn them off";
+        if (days == 0 && await _controller.Ask(new Question("Turn reminders off?",
+            "You'd need to remember to back up by yourself. Backup Backup will still notice when you plug in the drive.", "Keep reminders", TurnOff)) != TurnOff)
+        {
+            ShowReminders();
+            return;
+        }
+
+        _controller.SaveSettings(s => s with { ReminderDays = days, RemindersSinceBackup = 0 });
+    }
 
     private async void ShowPrograms()
     {
@@ -79,10 +114,10 @@ internal sealed partial class SettingsView : UserControl, IDisposable
 
         try
         {
-            var checkedAt = await Task.Run(() => CheckProgress.LastFinishedUtc(store));
-            CheckText.Text = checkedAt <= store.Info.CreatedUtc.AddMinutes(1)
-                ? $"{intro} The first check will be after {checkedAt.AddDays(30).ToLocalTime():d MMMM}."
-                : $"{intro} It was last checked {Wording.When(checkedAt, DateTime.UtcNow)}.";
+            var checkedAt = await Task.Run(() => CheckProgress.LastCheckedUtc(store));
+            CheckText.Text = checkedAt is null
+                ? $"{intro} The first check will be after {store.Info.CreatedUtc.AddDays(30).ToLocalTime():d MMMM}."
+                : $"{intro} It was last checked {Wording.When(checkedAt.Value, DateTime.UtcNow)}.";
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -151,6 +186,18 @@ internal sealed partial class SettingsView : UserControl, IDisposable
     private async void OnReport(object sender, RoutedEventArgs e) => await _controller.SaveProblemReportAsync();
 
     private void OnChangeDrive(object sender, RoutedEventArgs e) => ChangeDrive();
+
+    private async void OnCheckNow(object sender, RoutedEventArgs e)
+    {
+        if (_controller.Drive is null)
+        {
+            await _controller.Ask(new Question("Plug in your backup drive first", "The check reads the files on the drive, so it needs to be plugged in.", "OK"));
+            return;
+        }
+
+        _done();
+        await _controller.CheckNowAsync();
+    }
 
     private void OnDone(object sender, RoutedEventArgs e)
     {

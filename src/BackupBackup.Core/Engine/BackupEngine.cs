@@ -14,11 +14,11 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
     private const int CloudFileErrorsTo = 404;
 
     /// <summary>Works out what a backup would save, without saving anything.</summary>
-    public (ChangeFinder.Changes Changes, IReadOnlyList<FileProblem> Problems) Preview(IReadOnlyList<BackupSource> sources, CancellationToken cancel = default) =>
+    public (ChangeFinder.Changes Changes, IReadOnlyList<FileProblem> Problems, BackupTotals Totals) Preview(IReadOnlyList<BackupSource> sources, CancellationToken cancel = default) =>
         OnDrive(() =>
         {
             var (files, problems) = Scanner.Scan(sources, cancel);
-            return (Compare(files, BackupIndex.Read(store.DataFolder)), (IReadOnlyList<FileProblem>)problems);
+            return (Compare(files, BackupIndex.Read(store.DataFolder)), (IReadOnlyList<FileProblem>)problems, store.Totals());
         });
 
     /// <param name="saveUnusualChanges">Go ahead even though a surprising number of files have changed.</param>
@@ -143,7 +143,7 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
         if (check.IsDue(options.Now().ToUniversalTime()))
         {
             var byKey = files.ToDictionary(f => f.Key, PathNames.Comparer);
-            var (verified, repaired, damaged) = check.Run(
+            tally.FilesVerified = check.Run(
                 byKey,
                 file =>
                 {
@@ -159,21 +159,22 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
                         File.Delete(damaged);
                     }
 
+                    tally.FilesRepaired++;
                     return true;
                 },
+                tally.Problems,
+                IsConnected,
                 (done, total) =>
                 {
                     tally.FilesVerified = done;
                     progress?.Report(new BackupProgress(BackupPhase.Verifying, done, total, 0, 0));
                 },
                 cancel);
-            tally.FilesVerified = verified;
-            tally.FilesRepaired = repaired;
-            tally.Problems.AddRange(damaged);
+            tally.CheckFinished = true;
             index.Compact();
         }
 
-        return tally.Result(BackupOutcome.Finished);
+        return tally.Result(BackupOutcome.Finished) with { Totals = store.Totals() };
     }
 
     private ChangeFinder.Changes Compare(IEnumerable<SourceFile> files, IReadOnlyDictionary<string, IndexEntry> index)
@@ -308,7 +309,9 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
 
         public int FilesRepaired { get; set; }
 
+        public bool CheckFinished { get; set; }
+
         public BackupResult Result(BackupOutcome outcome) =>
-            new(outcome, FilesSaved, FilesToSave, FilesReplaced: FilesReplaced, Problems: Problems.ToList(), FilesVerified: FilesVerified, FilesRepaired: FilesRepaired);
+            new(outcome, FilesSaved, FilesToSave, FilesReplaced: FilesReplaced, Problems: Problems.ToList(), FilesVerified: FilesVerified, FilesRepaired: FilesRepaired, CheckFinished: CheckFinished);
     }
 }

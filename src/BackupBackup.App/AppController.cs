@@ -3,6 +3,7 @@ using BackupBackup.App.Windows;
 using BackupBackup.Core;
 using BackupBackup.Core.Alerts;
 using BackupBackup.Core.Engine;
+using BackupBackup.Core.Programs;
 using BackupBackup.Core.Recovery;
 using BackupBackup.Core.Security;
 using BackupBackup.Core.Settings;
@@ -31,6 +32,15 @@ internal sealed record HomeState(Look Look, string Title, string Detail, HomeBut
 
 /// <summary>A question that has to be answered before carrying on. The first button is the safe choice.</summary>
 internal sealed record Question(string Title, string Detail, string Safe, string? Other = null, bool AskForPassword = false);
+
+internal enum TrayLook
+{
+    AllGood,
+    Busy,
+    NeedsYou,
+}
+
+internal sealed record TrayStatus(TrayLook Look, string Text);
 
 internal enum Activity
 {
@@ -182,6 +192,7 @@ internal sealed class AppController
             Lock = store.Info.Lock,
             SetUpUtc = s.SetUpUtc ?? DateTime.UtcNow,
             LastBackupUtc = null,
+            RemindersSinceBackup = 0,
             BackupRunning = false,
         });
         _drive = drive with { Backups = BackupStore.FindAll(drive.Root) };
@@ -288,7 +299,10 @@ internal sealed class AppController
         }
     }
 
-    public async Task BackUpAsync(bool saveUnusualChanges = false)
+    /// <summary>Backs up, then reads every saved file back to check it, whether or not a check is due.</summary>
+    public Task CheckNowAsync() => BackUpAsync(checkNow: true);
+
+    public async Task BackUpAsync(bool saveUnusualChanges = false, bool checkNow = false)
     {
         if (Activity != Activity.None || _drive is not { } drive || FindStore(drive) is not { } store)
         {
@@ -310,7 +324,7 @@ internal sealed class AppController
             var progress = _progress!;
             result = await Task.Run(() =>
             {
-                var engine = new BackupEngine(store, Computer.EngineOptionsFor(drive), store.IsLocked ? key : null);
+                var engine = new BackupEngine(store, Computer.EngineOptionsFor(drive) with { CheckNow = checkNow }, store.IsLocked ? key : null);
                 return engine.Run(Computer.SourcesFor(Settings), progress, saveUnusualChanges, stop);
             });
         }
@@ -334,12 +348,70 @@ internal sealed class AppController
         {
             BackupRunning = result.Outcome is BackupOutcome.Stopped or BackupOutcome.DriveUnplugged,
             LastBackupUtc = result.Outcome == BackupOutcome.Finished ? now : s.LastBackupUtc,
+            RemindersSinceBackup = result.Outcome == BackupOutcome.Finished ? 0 : s.RemindersSinceBackup,
         });
         ShowResult(result);
+        var shown = State;
         if (Alert.ForResult(result, now) is { } alert)
         {
             await _alerts.AddAsync(alert);
             await _alerts.SendWaitingAsync();
+        }
+
+        if (result.EverythingSaved)
+        {
+            await MentionOtherFoldersAsync(shown);
+        }
+    }
+
+    /// <summary>
+    /// Points out folders that hold someone's own files but aren't being backed up. It adds a line to the finished
+    /// screen rather than asking a question, and never mentions the same folder twice.
+    /// </summary>
+    private async Task MentionOtherFoldersAsync(HomeState finished)
+    {
+        try
+        {
+            var chosen = Settings.Folders.Select(Computer.PathOf).ToList();
+            var places = PersonalPlaces(_drive?.Root);
+            var found = await Task.Run(() => FolderSuggestions.Find(places, chosen));
+            var fresh = found.Where(f => !Settings.MentionedFolders.Contains(f.Path, StringComparer.OrdinalIgnoreCase)).ToList();
+            if (fresh.Count == 0 || !ReferenceEquals(State, finished))
+            {
+                return;
+            }
+
+            NoteMentioned(fresh);
+            var names = string.Join(" and ", fresh.Take(2).Select(f => $"\"{Path.GetFileName(f.Path)}\""));
+            Show(finished with
+            {
+                Detail = finished.Detail + "\n\n" + (fresh.Count == 1
+                    ? $"Another folder has files of yours in it but isn't being backed up: {names}."
+                    : $"{fresh.Count} other folders have files of yours in them but aren't being backed up, including {names}."),
+                Secondary = new HomeButton("See other folders", () => OpenSettings()),
+            });
+        }
+        catch (Exception e)
+        {
+            // Only a suggestion, so never worth interrupting for.
+            Log.Write("Couldn't look for other folders", e);
+        }
+    }
+
+    /// <summary>Where people keep their own files: their user folder, and the top of any drive fitted in the PC.</summary>
+    public IReadOnlyList<string> PersonalPlaces(string? backupDrive) =>
+    [
+        Computer.ProfileFolder,
+        Path.GetPathRoot(Environment.SystemDirectory)!,
+        .. AllDrives.Where(d => !d.IsUsb && d.Backups.Count == 0 && !d.Root.Equals(backupDrive, StringComparison.OrdinalIgnoreCase)).Select(d => d.Root),
+    ];
+
+    public void NoteMentioned(IEnumerable<SuggestedFolder> folders)
+    {
+        var fresh = folders.Select(f => f.Path).Except(Settings.MentionedFolders, StringComparer.OrdinalIgnoreCase).ToList();
+        if (fresh.Count > 0)
+        {
+            _settings.Update(s => s with { MentionedFolders = [.. s.MentionedFolders, .. fresh] });
         }
     }
 
@@ -519,7 +591,7 @@ internal sealed class AppController
         Show(new HomeState(Look.Ready, "Your backup drive is connected", "Checking what has changed since last time.", BackUpButton(interrupted ? "Carry on" : "Back up now"), NotNow));
         try
         {
-            var (changes, problems) = await Task.Run(() =>
+            var (changes, problems, totals) = await Task.Run(() =>
                 new BackupEngine(store, Computer.EngineOptionsFor(drive)).Preview(Computer.SourcesFor(Settings), checking.Token));
             if (checking.IsCancellationRequested || Activity != Activity.None)
             {
@@ -528,8 +600,8 @@ internal sealed class AppController
 
             if (changes.Total == 0 && problems.Count == 0)
             {
-                _settings.Update(s => s with { LastBackupUtc = DateTime.UtcNow, BackupRunning = false });
-                Show(new HomeState(Look.Done, "Everything is already backed up", "Nothing has changed since last time. Remove the drive safely before you unplug it.", RemoveButton));
+                _settings.Update(s => s with { LastBackupUtc = DateTime.UtcNow, BackupRunning = false, RemindersSinceBackup = 0 });
+                Show(new HomeState(Look.Done, "Everything is already backed up", $"Nothing has changed since last time. {Wording.Summary(totals)} Remove the drive safely before you unplug it.", RemoveButton));
                 return;
             }
 
@@ -702,8 +774,8 @@ internal sealed class AppController
         }
 
         var days = (DateTime.UtcNow - last).Days;
-        return days >= Reminders.RemindAfter.Days
-            ? new HomeState(Look.Attention, $"It's been {days / 7} weeks since your last backup", "Plug in your backup drive to save anything new.")
+        return Reminders.IsOverdue(Settings, DateTime.UtcNow)
+            ? new HomeState(Look.Attention, $"It's been {Wording.Weeks(days)} since your last backup", "Plug in your backup drive to save anything new.")
             : new HomeState(Look.Calm, $"Last backed up {Wording.When(last, DateTime.UtcNow)}", "Plug in your backup drive whenever you want to back up again.");
     }
 
@@ -711,6 +783,47 @@ internal sealed class AppController
     {
         State = state;
         StateChanged?.Invoke();
+        StatusChanged?.Invoke(Status);
+    }
+
+    /// <summary>Changes to what the icon by the clock should show.</summary>
+    public event Action<TrayStatus>? StatusChanged;
+
+    /// <summary>A quick answer to "is my backup all right?", for the icon by the clock.</summary>
+    public TrayStatus Status
+    {
+        get
+        {
+            var now = DateTime.UtcNow;
+            if (Activity == Activity.Saving)
+            {
+                return new TrayStatus(TrayLook.Busy, "Backup Backup is saving your files");
+            }
+
+            if (Activity == Activity.Recovering)
+            {
+                return new TrayStatus(TrayLook.Busy, "Backup Backup is getting your files back");
+            }
+
+            if (!Settings.IsSetUp)
+            {
+                return new TrayStatus(TrayLook.NeedsYou, "Backup Backup isn't set up yet");
+            }
+
+            if (Settings.LastBackupUtc is not { } last)
+            {
+                return new TrayStatus(TrayLook.NeedsYou, "Backup Backup: not backed up yet");
+            }
+
+            if (Reminders.IsOverdue(Settings, now))
+            {
+                return new TrayStatus(TrayLook.NeedsYou, $"Backup Backup: last backed up {Wording.When(last, now)}. Plug in your drive to back up.");
+            }
+
+            return State.Look == Look.Attention
+                ? new TrayStatus(TrayLook.NeedsYou, $"Backup Backup: {State.Title}")
+                : new TrayStatus(TrayLook.AllGood, $"Backup Backup: last backed up {Wording.When(last, now)}");
+        }
     }
 
     /// <summary>Shows how a backup or recovery ended, with a sound in case the person has walked away.</summary>
@@ -810,7 +923,7 @@ internal sealed class AppController
         try
         {
             var now = DateTime.UtcNow;
-            if (Activity == Activity.None)
+            if (Activity == Activity.None && Reminders.IsGoodTime(DateTime.Now))
             {
                 if (_drive is not null && !IsWindowOpen() && Reminders.ShouldAskAgain(Settings, now))
                 {
@@ -818,7 +931,7 @@ internal sealed class AppController
                 }
                 else if (Reminders.ShouldRemind(Settings, _drive is not null, now))
                 {
-                    _settings.Update(s => s with { LastReminderUtc = now });
+                    _settings.Update(s => s with { LastReminderUtc = now, RemindersSinceBackup = s.RemindersSinceBackup + 1 });
                     Show(NoDriveState());
                     Notice?.Invoke(State.Title, State.Detail);
                 }
@@ -831,6 +944,7 @@ internal sealed class AppController
             }
 
             await _alerts.SendWaitingAsync();
+            StatusChanged?.Invoke(Status);
             if (now - _lastUpdateCheck > TimeSpan.FromHours(20))
             {
                 _lastUpdateCheck = now;

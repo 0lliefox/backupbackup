@@ -62,6 +62,52 @@ public sealed class SettingsAndAlertTests : IDisposable
         Assert.Equal(expected, Reminders.ShouldRemind(settings, connected, Now));
     }
 
+    [Theory]
+    [InlineData(7, 6, false)]
+    [InlineData(7, 7, true)]
+    [InlineData(14, 13, false)]
+    [InlineData(30, 29, false)]
+    [InlineData(30, 30, true)]
+    [InlineData(0, 400, false)]
+    public void Reminds_as_often_as_was_chosen(int days, int daysSinceBackup, bool expected)
+    {
+        var settings = SetUp with { ReminderDays = days, LastBackupUtc = Now.AddDays(-daysSinceBackup) };
+
+        Assert.Equal(expected, Reminders.ShouldRemind(settings, false, Now));
+        if (days == 0)
+        {
+            Assert.False(Reminders.ShouldAskAgain(settings, Now));
+            Assert.True(Reminders.IsOverdue(settings, Now));
+        }
+    }
+
+    [Fact]
+    public void Reminders_get_further_apart_when_ignored()
+    {
+        var settings = SetUp with { ReminderDays = 7, LastBackupUtc = Now };
+        var reminded = new List<int>();
+        for (var day = 1; day <= 60; day++)
+        {
+            var today = Now.AddDays(day);
+            if (Reminders.ShouldRemind(settings, false, today))
+            {
+                reminded.Add(day);
+                settings = settings with { LastReminderUtc = today, RemindersSinceBackup = settings.RemindersSinceBackup + 1 };
+            }
+        }
+
+        Assert.Equal([7, 10, 17, 31, 45, 59], reminded);
+    }
+
+    [Fact]
+    public void Reminders_only_come_during_the_day()
+    {
+        Assert.False(Reminders.IsGoodTime(new DateTime(2026, 6, 1, 8, 59, 0)));
+        Assert.True(Reminders.IsGoodTime(new DateTime(2026, 6, 1, 9, 0, 0)));
+        Assert.False(Reminders.IsGoodTime(new DateTime(2026, 6, 1, 20, 0, 0)));
+        Assert.Equal(["a week", "2 weeks", "4 weeks"], new[] { 7, 14, 30 }.Select(Wording.Weeks));
+    }
+
     [Fact]
     public void Asks_once_a_day_when_the_drive_stays_plugged_in()
     {

@@ -17,15 +17,21 @@ public static class Wording
 
     public static Message ForOutcome(BackupResult result) => result.Outcome switch
     {
+        BackupOutcome.Finished when result.EverythingSaved && result.CheckFinished => new(
+            "Everything is backed up and checked",
+            $"{(result.FilesSaved == 0 ? "" : $"{Files(result.FilesSaved)} saved. ")}All {Files(result.Totals?.Files ?? result.FilesVerified)} in your backup{(result.Totals is { } t ? $" ({Size(t.Bytes)})" : "")} were read back from the drive, and none are damaged. Remove the drive safely before you unplug it."),
         BackupOutcome.Finished when result.EverythingSaved => new(
             "Everything is backed up",
-            $"{(result.FilesSaved == 0 ? "Nothing had changed since last time." : $"{Files(result.FilesSaved)} saved.")} Remove the drive safely before you unplug it."),
+            $"{Summary(result.Totals, result.FilesSaved)} Remove the drive safely before you unplug it."),
         BackupOutcome.Finished when result.Problems.Count == 0 => new(
             "Everything is backed up, but the drive needs watching",
             $"A regular check found {Files(result.FilesRepaired)} on the drive had been damaged, so {(result.FilesRepaired == 1 ? "it was" : "they were")} saved again from this PC. If this happens again, the drive may be wearing out."),
         BackupOutcome.Finished when result.Problems.Any(p => p.Kind == ProblemKind.Damaged) => new(
             "Some saved files are damaged",
             "A regular check found files on the drive that can no longer be read properly, and this PC doesn't have the same files to save again. The drive may be wearing out, so ask someone to look at it soon."),
+        BackupOutcome.Finished when result.Problems.Any(p => p.Kind == ProblemKind.MissingFromDrive) => new(
+            "Some files have gone from the drive",
+            "A check found files that used to be in your backup but aren't on the drive any more, and this PC doesn't have them either. Everything else is backed up."),
         BackupOutcome.Finished => new(
             "Nearly everything is backed up",
             $"{Files(result.Problems.Count)} couldn't be saved this time. Your other files are safe on the drive."),
@@ -49,6 +55,25 @@ public static class Wording
         _ => Unexpected,
     };
 
+    /// <summary>For example "Your backup holds all 12,345 files (48 GB) from your folders. Checked for damage on 3 December."</summary>
+    public static string Summary(BackupTotals? totals, int? savedNow = null)
+    {
+        var saved = savedNow switch
+        {
+            null => "",
+            0 => "Nothing had changed since last time. ",
+            _ => $"{Files(savedNow.Value)} saved. ",
+        };
+        if (totals is null)
+        {
+            return saved.TrimEnd();
+        }
+
+        var all = totals.Files == 1 ? "the 1 file" : $"all {Files(totals.Files)}";
+        var checkedLine = totals.LastCheckedUtc is { } at ? $" Last checked for damage on {at.ToLocalTime().ToString("d MMMM", English)}." : "";
+        return $"{saved}Your backup holds {all} ({Size(totals.Bytes)}) from your folders.{checkedLine}";
+    }
+
     public static Message Unexpected { get; } = new(
         "Something went wrong",
         "The backup had to stop. Files already on the drive are safe, and nothing on this PC was changed. Try again, and restart the PC if it happens twice.");
@@ -65,6 +90,7 @@ public static class Wording
         ProblemKind.CouldNotRead => new("Couldn't be read", "These files may be damaged. Try opening one to check it."),
         ProblemKind.CouldNotSave => new("Couldn't be saved", "Try again. If it keeps happening, the drive may need checking."),
         ProblemKind.Damaged => new("May be damaged", "The copy on the drive isn't the same as when it was saved. Open the file to check it, and look for an older version if it's wrong."),
+        ProblemKind.MissingFromDrive => new("No longer on the drive", "Someone may have deleted or moved these on the drive. If you didn't expect this, ask someone to take a look."),
         _ => new("Not saved", "Try again."),
     };
 
@@ -77,6 +103,9 @@ public static class Wording
         FolderProblem.ProgramData => "That folder holds programs' working files as well as yours. Choose a folder inside it, such as Documents or Pictures.",
         _ => "That folder is already being backed up.",
     };
+
+    /// <summary>For example "a week" or "3 weeks".</summary>
+    public static string Weeks(int days) => days < 14 ? "a week" : $"{days / 7} weeks";
 
     private static string SavedSoFar(int count) => count switch
     {

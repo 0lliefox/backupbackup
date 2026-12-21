@@ -45,6 +45,7 @@ public enum ProblemKind
     CouldNotRead,
     CouldNotSave,
     Damaged,
+    MissingFromDrive,
 }
 
 /// <summary>One file or folder that wasn't saved. The path is shown on screen but never leaves the PC.</summary>
@@ -59,6 +60,10 @@ public enum BackupPhase
     /// <summary>Reading saved files back to make sure the drive still holds them correctly.</summary>
     Verifying,
 }
+
+/// <summary>How much the backup holds: the newest copy of each file, not older versions.</summary>
+/// <param name="LastCheckedUtc">When every file was last read back and checked, or null if that hasn't happened yet.</param>
+public sealed record BackupTotals(int Files, long Bytes, DateTime? LastCheckedUtc);
 
 public sealed record BackupProgress(BackupPhase Phase, int FilesDone, int FilesTotal, long BytesDone, long BytesTotal);
 
@@ -82,7 +87,9 @@ public sealed record BackupResult(
     int FilesReplaced = 0,
     IReadOnlyList<FileProblem>? Problems = null,
     int FilesVerified = 0,
-    int FilesRepaired = 0)
+    int FilesRepaired = 0,
+    BackupTotals? Totals = null,
+    bool CheckFinished = false)
 {
     public IReadOnlyList<FileProblem> Problems { get; init; } = Problems ?? [];
 
@@ -112,6 +119,9 @@ public sealed record EngineOptions
 
     /// <summary>How often every saved file is read back and checked. Zero turns the check off.</summary>
     public TimeSpan CheckEvery { get; init; } = TimeSpan.FromDays(30);
+
+    /// <summary>Checks every saved file now, whether or not a check is due.</summary>
+    public bool CheckNow { get; init; }
 
     public long SpaceToLeaveFree { get; init; } = 200L * 1024 * 1024;
 

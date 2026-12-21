@@ -124,6 +124,32 @@ internal static class Computer
     /// <summary>Asks Windows to start the app again if it crashes.</summary>
     public static void RestartAfterCrash() => RegisterApplicationRestart("--background", 0b1110);
 
+    /// <summary>
+    /// Windows 11 tucks new icons away behind the arrow by the clock, where the status mark can't be seen.
+    /// This asks Windows to show this app's icon instead, as the person could do in Settings. Windows 10 keeps
+    /// this elsewhere, so there it does nothing. Returns whether the icon was found.
+    /// </summary>
+    public static bool ShowTrayIcon()
+    {
+        using var icons = Registry.CurrentUser.OpenSubKey(@"Control Panel\NotifyIconSettings");
+        if (icons is null || Environment.ProcessPath is not { } path)
+        {
+            return false;
+        }
+
+        foreach (var name in icons.GetSubKeyNames())
+        {
+            using var icon = icons.OpenSubKey(name, writable: true);
+            if (icon?.GetValue("ExecutablePath") is string exe && exe.Equals(path, StringComparison.OrdinalIgnoreCase))
+            {
+                icon.SetValue("IsPromoted", 1, RegistryValueKind.DWord);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static void StartWithWindows(bool enabled)
     {
         using var key = Registry.CurrentUser.CreateSubKey(RunKey);

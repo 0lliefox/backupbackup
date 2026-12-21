@@ -23,10 +23,12 @@ Needs 64-bit Windows 11. Windows 10 hasn't been tested. The app updates itself.
 - Gets back one file, or everything on a new PC, without replacing what's there.
 - Reads the whole backup back once a month, and saves again anything the drive has damaged.
 - Moves to a new or bigger drive from Settings, keeping the same password.
+- Points out folders with your files in that aren't being backed up, including ones the drive already has copies of.
+- Shows how things stand with an icon by the clock, and reminds you as often as you choose.
 
 Your files are kept as ordinary files in a `Backup Backup` folder on the drive. You can add a password, which encrypts their contents but not their names.
 
-It can also send [ntfy](https://ntfy.sh) alerts to a helper's phone when a backup fails or is a month overdue. This is off by default, and alerts never include file names.
+It can also send [ntfy](https://ntfy.sh) alerts to a helper's phone, set up by scanning a QR code, when a backup fails or is a month overdue. This is off by default, and alerts never include file names.
 
 ## Development
 
