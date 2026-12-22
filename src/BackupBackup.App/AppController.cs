@@ -403,7 +403,7 @@ internal sealed class AppController
     [
         Computer.ProfileFolder,
         Path.GetPathRoot(Environment.SystemDirectory)!,
-        .. AllDrives.Where(d => !d.IsUsb && d.Backups.Count == 0 && !d.Root.Equals(backupDrive, StringComparison.OrdinalIgnoreCase)).Select(d => d.Root),
+        .. AllDrives.Where(d => d.IsFitted && d.Backups.Count == 0 && !d.Root.Equals(backupDrive, StringComparison.OrdinalIgnoreCase)).Select(d => d.Root),
     ];
 
     public void NoteMentioned(IEnumerable<SuggestedFolder> folders)

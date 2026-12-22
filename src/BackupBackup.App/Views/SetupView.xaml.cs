@@ -148,7 +148,7 @@ internal sealed partial class SetupView : UserControl, IDisposable
         _drive = drives.FirstOrDefault(d => d.Serial == _drive?.Serial) ?? drives[0];
         foreach (var drive in drives)
         {
-            var detail = $"{Wording.Size(drive.Free)} free of {Wording.Size(drive.Size)}" + (drive.IsUsb ? "" : ". This may be fitted inside the PC, so it wouldn't be safe if the PC was lost.");
+            var detail = $"{Wording.Size(drive.Free)} free of {Wording.Size(drive.Size)}" + (drive.IsFitted ? ". This may be fitted inside the PC, so it wouldn't be safe if the PC was lost." : "");
             panel.Children.Add(Choice(drive.Name, detail, "drive", drive == _drive, () => _drive = drive));
         }
 

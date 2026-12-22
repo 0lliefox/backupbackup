@@ -6,9 +6,12 @@ using Microsoft.Win32.SafeHandles;
 namespace BackupBackup.App.Windows;
 
 /// <param name="Root">For example "E:\".</param>
-/// <param name="IsUsb">Whether it's plugged in, rather than fitted inside the PC.</param>
-internal sealed record BackupDrive(string Root, string Name, string Serial, string Format, long Size, long Free, bool IsUsb, IReadOnlyList<BackupStore> Backups)
+/// <param name="IsUsb">Whether it's plugged in by USB, as a backup drive usually is.</param>
+/// <param name="IsRemovable">Whether Windows expects it to be taken out, such as a card in a built-in slot, which isn't USB.</param>
+internal sealed record BackupDrive(string Root, string Name, string Serial, string Format, long Size, long Free, bool IsUsb, bool IsRemovable, IReadOnlyList<BackupStore> Backups)
 {
+    public bool IsFitted => !IsUsb && !IsRemovable;
+
     /// <summary>FAT32 can't hold files of 4 GB or more.</summary>
     public long? LargestFile => Format.StartsWith("FAT", StringComparison.OrdinalIgnoreCase) ? uint.MaxValue : null;
 }
@@ -37,7 +40,7 @@ internal static class Drives
                 var name = drive.VolumeLabel is { Length: > 0 } label ? label : "Drive";
                 drives.Add(new BackupDrive(
                     drive.Name, $"{name} ({drive.Name.TrimEnd('\\')})", Serial(drive.Name), drive.DriveFormat,
-                    drive.TotalSize, drive.AvailableFreeSpace, IsUsb(drive.Name), BackupStore.FindAll(drive.Name)));
+                    drive.TotalSize, drive.AvailableFreeSpace, IsUsb(drive.Name), drive.DriveType == DriveType.Removable, BackupStore.FindAll(drive.Name)));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
