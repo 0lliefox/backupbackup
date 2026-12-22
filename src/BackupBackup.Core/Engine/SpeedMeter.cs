@@ -28,6 +28,10 @@ public sealed class SpeedMeter
     private double _timeFiles = 50;
     private double _timeBytes = 40;
 
+    private double _seconds;
+    private double _files;
+    private double _megabytes;
+
     public double BytesPerSecond => Rate(r => r.Megabytes) * MB;
 
     public double FilesPerSecond => Rate(r => r.Files);
@@ -72,6 +76,9 @@ public sealed class SpeedMeter
         _filesBytes = (_filesBytes * Fade) + (files * megabytes);
         _timeFiles = (_timeFiles * Fade) + (seconds * files);
         _timeBytes = (_timeBytes * Fade) + (seconds * megabytes);
+        _seconds = (_seconds * Fade) + seconds;
+        _files = (_files * Fade) + files;
+        _megabytes = (_megabytes * Fade) + megabytes;
     }
 
     /// <summary>An estimate, or null until there's enough to go on.</summary>
@@ -94,7 +101,14 @@ public sealed class SpeedMeter
             (perFile, perMegabyte) = (_timeFiles / _files2, 0);
         }
 
-        return TimeSpan.FromSeconds(Math.Max(0, (files * perFile) + (bytes / MB * perMegabyte)));
+        // A slow PC takes a long time to outweigh the starting point, so correct for how long the work so far really took.
+        var expected = (_files * perFile) + (_megabytes * perMegabyte);
+        if (expected <= 0)
+        {
+            return null;
+        }
+
+        return TimeSpan.FromSeconds(Math.Max(0, (files * perFile) + (bytes / MB * perMegabyte)) * _seconds / expected);
     }
 
     private double Rate(Func<(double Seconds, int Files, double Megabytes), double> of) =>

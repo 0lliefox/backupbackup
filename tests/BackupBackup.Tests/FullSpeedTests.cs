@@ -329,6 +329,22 @@ public sealed class FullSpeedTests : IDisposable
         Assert.InRange(meter.TimeLeft(0, 6000L * 1024 * 1024)!.Value.TotalSeconds, 50, 70);
     }
 
+    [Theory]
+    [InlineData(3)]
+    [InlineData(50)]
+    [InlineData(600)]
+    public void Soon_knows_how_long_is_left_however_slow_the_pc_is(int filesPerSecond)
+    {
+        var meter = new SpeedMeter();
+        for (var second = 0; second <= 10; second++)
+        {
+            meter.Add(TimeSpan.FromSeconds(second), second * filesPerSecond, second * filesPerSecond * 20_000L);
+        }
+
+        var files = filesPerSecond * 300;
+        Assert.InRange(meter.TimeLeft(files, files * 20_000L)!.Value.TotalSeconds, 240, 360);
+    }
+
     [Fact]
     public void Notices_when_nothing_has_moved_for_a_while()
     {
