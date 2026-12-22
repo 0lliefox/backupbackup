@@ -85,7 +85,8 @@ public sealed class FullSpeedTests : IDisposable
         Assert.True(folders.Run(Fast, key).EverythingSaved);
         foreach (var file in folders.Store.ListFiles())
         {
-            using var reader = new StreamReader(EncryptedFile.CreateReader(File.OpenRead(file.FullPath), key));
+            using var stored = File.OpenRead(file.FullPath);
+            using var reader = new StreamReader(EncryptedFile.CreateReader(stored, key));
             Assert.Equal($"secret {Path.GetFileNameWithoutExtension(file.Key)}", reader.ReadToEnd());
         }
     }
