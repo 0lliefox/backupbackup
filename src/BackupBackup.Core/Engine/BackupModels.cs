@@ -111,6 +111,9 @@ public sealed record EngineOptions
 
     public Func<bool> IsOnline { get; init; } = () => true;
 
+    /// <summary>Whether someone is using the PC right now. If so, the backup takes short rests to keep out of their way.</summary>
+    public Func<bool> IsInUse { get; init; } = () => false;
+
     public IReadOnlyList<ProgramFileRule> ProgramFiles { get; init; } = [];
 
     public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(3);

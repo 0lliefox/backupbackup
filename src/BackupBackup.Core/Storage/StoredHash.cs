@@ -12,7 +12,8 @@ public static class StoredHash
     /// Reads a file back and returns its checksum. On Windows this skips the memory cache,
     /// so it checks what actually reached the drive rather than what Windows remembers sending.
     /// </summary>
-    public static unsafe string Compute(string path, CancellationToken cancel = default)
+    /// <param name="afterEachBlock">Called between pieces, so the work can be paced.</param>
+    public static unsafe string Compute(string path, CancellationToken cancel = default, Action? afterEachBlock = null)
     {
         var options = OperatingSystem.IsWindows() ? NoBuffering : FileOptions.SequentialScan;
         using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, options);
@@ -28,6 +29,7 @@ public static class StoredHash
                 var read = RandomAccess.Read(handle, buffer, offset);
                 hash.AppendData(buffer[..read]);
                 offset += read;
+                afterEachBlock?.Invoke();
                 if (read < BlockSize && offset >= RandomAccess.GetLength(handle))
                 {
                     return Convert.ToHexString(hash.GetHashAndReset());

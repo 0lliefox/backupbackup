@@ -63,7 +63,8 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
 
         using var reserved = store.Reserve();
         using var index = BackupIndex.Open(store.DataFolder);
-        var saver = new FileSaver(store, index, options, dataKey);
+        var pacer = new Pacer(options, cancel);
+        var saver = new FileSaver(store, index, options, dataKey, pacer);
         saver.SettleUnfinished();
         store.RememberSources(sources, options.ProfileFolder);
 
@@ -139,7 +140,7 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
         index.Compact();
         tally.Saved = true;
 
-        var check = new BackupCheck(store, index, options);
+        var check = new BackupCheck(store, index, options, pacer);
         if (check.IsDue(options.Now().ToUniversalTime()))
         {
             var byKey = files.ToDictionary(f => f.Key, PathNames.Comparer);

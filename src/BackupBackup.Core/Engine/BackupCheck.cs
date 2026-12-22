@@ -24,7 +24,7 @@ public sealed record CheckProgress(DateTime LastRoundUtc, string? Cursor, bool? 
 /// Reads saved files back and compares them with the checksum taken when they were saved, so a failing drive
 /// is noticed before the files are needed. A round can be stopped at any point and carries on next time.
 /// </summary>
-internal sealed class BackupCheck(BackupStore store, BackupIndex index, EngineOptions options)
+internal sealed class BackupCheck(BackupStore store, BackupIndex index, EngineOptions options, Pacer? pacer = null)
 {
     private string ProgressPath => Path.Combine(store.DataFolder, "check.json");
 
@@ -108,7 +108,7 @@ internal sealed class BackupCheck(BackupStore store, BackupIndex index, EngineOp
         string? actual;
         try
         {
-            actual = StoredHash.Compute(path, cancel);
+            actual = StoredHash.Compute(path, cancel, pacer is null ? null : pacer.Rest);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException && isConnected())
         {

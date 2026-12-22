@@ -82,6 +82,7 @@ internal static class Computer
             ProgramFiles = ProgramCatalog.CloseFirstRules,
             ProfileFolder = ProfileFolder,
             IsOnline = NetworkInterface.GetIsNetworkAvailable,
+            IsInUse = IsInUse,
             IsRunning = name =>
             {
                 // Asked for every file, so the answer is kept for a couple of seconds.
@@ -113,6 +114,13 @@ internal static class Computer
         {
             return null;
         }
+    }
+
+    /// <summary>Whether the mouse or keyboard has been used in the last minute.</summary>
+    public static bool IsInUse()
+    {
+        var last = new LastInput { Size = (uint)Marshal.SizeOf<LastInput>() };
+        return GetLastInputInfo(ref last) && unchecked((uint)Environment.TickCount - last.At) < 60_000;
     }
 
     public static void StayAwake(bool awake) => SetThreadExecutionState(awake ? 0x80000001 : 0x80000000);
@@ -166,6 +174,10 @@ internal static class Computer
     [DllImport("shell32.dll")]
     private static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, nint token, out nint path);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetLastInputInfo(ref LastInput last);
+
     [DllImport("kernel32.dll")]
     private static extern uint SetThreadExecutionState(uint flags);
 
@@ -177,4 +189,13 @@ internal static class Computer
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern int RegisterApplicationRestart(string commandLine, uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInput
+    {
+        public uint Size;
+
+        /// <summary>When the mouse or keyboard was last used, on the same clock as <see cref="Environment.TickCount"/>.</summary>
+        public uint At;
+    }
 }

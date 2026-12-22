@@ -15,7 +15,7 @@ internal sealed class SourceReadException(Exception inner) : IOException("The fi
 /// copy to a holding area, read it back and check it, set the old copy aside, then move the new one into place.
 /// Replacements are written down first, so <see cref="SettleUnfinished"/> can complete them after a crash.
 /// </summary>
-internal sealed class FileSaver(BackupStore store, BackupIndex index, EngineOptions options, byte[]? dataKey)
+internal sealed class FileSaver(BackupStore store, BackupIndex index, EngineOptions options, byte[]? dataKey, Pacer pacer)
 {
     private const int BufferSize = 1024 * 1024;
     private readonly byte[] _buffer = new byte[BufferSize];
@@ -72,7 +72,7 @@ internal sealed class FileSaver(BackupStore store, BackupIndex index, EngineOpti
         {
             var (size, modified, hash) = CopyIn(file, incoming, copied, cancel);
             Checkpoint("copied");
-            if (StoredHash.Compute(incoming, cancel) != hash)
+            if (StoredHash.Compute(incoming, cancel, pacer.Rest) != hash)
             {
                 throw new IOException("The copy on the drive didn't match the original.");
             }
@@ -121,6 +121,7 @@ internal sealed class FileSaver(BackupStore store, BackupIndex index, EngineOpti
                 writer.Write(_buffer, 0, read);
                 copied(read);
                 Checkpoint("part copied");
+                pacer.Rest();
             }
         }
         finally
