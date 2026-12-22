@@ -44,13 +44,12 @@ public sealed class DriveContentsTests : IDisposable
 
         var scan = DriveContents.Scan(Drive, [Pc], [Path.Combine(Pc, "Pictures")], CancellationToken.None);
 
-        var photos = scan.Folders.Single(f => f.Name == "Family photos");
-        Assert.Equal((21, 20, true), (photos.Files, photos.OnPc, photos.Covered));
-        Assert.Equal(Path.Combine(Pc, "Pictures"), photos.PcFolder);
+        var photos = scan.PcFolders.Single(f => f.Covered);
+        Assert.Equal((Path.Combine(Pc, "Pictures"), 20), (photos.Path, photos.Same));
         var tree = Assert.Single(scan.Suggestions);
-        Assert.Equal(("Family tree", Path.Combine(Pc, "Old Stuff", "Family tree")), (tree.Name, tree.PcFolder));
+        Assert.Equal((Path.Combine(Pc, "Old Stuff", "Family tree"), 20), (tree.Path, tree.Same));
         Assert.Equal("wedding.jpg", Path.GetFileName(Assert.Single(scan.OnlyOnDrive).Path));
-        Assert.Equal(2, scan.Folders.Count);
+        Assert.Equal(41, scan.Files);
     }
 
     [Fact]

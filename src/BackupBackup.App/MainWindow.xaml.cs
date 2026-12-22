@@ -162,7 +162,11 @@ internal sealed partial class MainWindow : Window
         base.OnPreviewKeyDown(e);
     }
 
-    private void ShowSettings() => Show(new SettingsView(_controller, ShowHome, () => Show(new ChangeDriveView(_controller, ShowSettings, ShowHome))));
+    private void ShowSettings() => Show(new SettingsView(
+        _controller,
+        ShowHome,
+        () => Show(new ChangeDriveView(_controller, ShowSettings, ShowHome)),
+        drive => Show(new DriveFilesView(_controller, drive, ShowSettings))));
 
     private void ShowSetup() => Show(new SetupView(_controller, ShowHome));
 

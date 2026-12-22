@@ -1,6 +1,7 @@
 using System.Globalization;
 using BackupBackup.Core.Engine;
 using BackupBackup.Core.Programs;
+using BackupBackup.Core.Recovery;
 
 namespace BackupBackup.Core;
 
@@ -113,6 +114,30 @@ public static class Wording
         1 => "The file saved so far is safe.",
         _ => $"The {Files(count)} saved so far are safe.",
     };
+
+    /// <summary>How a drive's copies of files from one PC folder compare with the folder now.</summary>
+    public static string ForDriveCopies(PcFolder folder)
+    {
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder.Path));
+        var newer = folder.NewerOnPc == 0 ? ""
+            : folder.NewerOnPc == folder.Files ? $" {(folder.Files == 1 ? "It has" : "They all have")} a newer version on this PC."
+            : $" {folder.NewerOnPc.ToString("N0", English)} of them {(folder.NewerOnPc == 1 ? "has" : "have")} a newer version on this PC.";
+        var saved = folder is { Covered: true, NewerOnPc: > 0 } ? $" Your next backup includes {(folder.NewerOnPc == 1 ? "it" : "those")}." : "";
+        return $"The drive has copies of {Files(folder.Files)} from {name}.{newer}{saved}";
+    }
+
+    public static string ForNewerOnDrive(IReadOnlyList<DriveFile> files) => files.Count == 1
+        ? $"The drive has a newer version of \"{Path.GetFileName(files[0].Path)}\" than this PC."
+        : $"The drive has newer versions of {Files(files.Count)} than this PC, such as {string.Join(" and ", files.Take(2).Select(f => $"\"{Path.GetFileName(f.Path)}\""))}.";
+
+    public static string ForOnlyOnDrive(IReadOnlyList<DriveFile> files)
+    {
+        var fullest = files.GroupBy(f => Path.GetDirectoryName(f.RelativePath) ?? "").MaxBy(g => g.Count())!.Key;
+        var where = fullest.Length == 0 ? "" : $", for example in \"{string.Join(" > ", fullest.Split('/', '\\'))}\"";
+        return files.Count == 1
+            ? $"\"{Path.GetFileName(files[0].Path)}\" ({Size(files[0].Size)}) wasn't found on this PC. It may have been deleted from here."
+            : $"{Files(files.Count)} ({Size(files.Sum(f => f.Size))}) weren't found on this PC{where}. They may have been deleted from here.";
+    }
 
     public static string Files(int count) => count == 1 ? "1 file" : $"{count.ToString("N0", English)} files";
 

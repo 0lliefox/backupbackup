@@ -42,6 +42,12 @@ public static class FolderSuggestions
         return found.DistinctBy(f => PathNames.Normalise(f.Path), PathNames.Comparer).OrderByDescending(f => f.Files).ToList();
     }
 
+    /// <summary>Whether a file is a kind people make or keep themselves, going by the end of its name.</summary>
+    internal static bool IsPersonal(string file) => Personal.Contains(Path.GetExtension(file));
+
+    /// <summary>Whether a folder's name suggests it's someone's own, rather than Windows' or a program's.</summary>
+    internal static bool IsPersonalFolder(string name) => !Scanner.Matches(NotPersonal, name);
+
     private static void LookInside(string place, IReadOnlyList<string> chosen, List<SuggestedFolder> found, int depth, CancellationToken cancel)
     {
         foreach (var folder in Items(place).OfType<DirectoryInfo>())
@@ -85,7 +91,7 @@ public static class FolderSuggestions
             if (item is FileInfo file)
             {
                 count.All++;
-                if (Personal.Contains(file.Extension))
+                if (IsPersonal(file.Name))
                 {
                     count.Personal++;
                     count.Bytes += file.Length;
@@ -99,7 +105,7 @@ public static class FolderSuggestions
     }
 
     private static bool IsSkipped(DirectoryInfo folder) =>
-        Scanner.Matches(NotPersonal, folder.Name)
+        !IsPersonalFolder(folder.Name)
         || folder.Attributes.HasFlag(FileAttributes.System)
         || folder.Attributes.HasFlag(FileAttributes.Hidden)
         || (folder.Attributes.HasFlag(FileAttributes.ReparsePoint) && folder.LinkTarget is not null);

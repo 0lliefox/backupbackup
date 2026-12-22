@@ -16,11 +16,12 @@ internal sealed partial class SettingsView : UserControl, IDisposable
     private readonly FolderList _folders;
     private bool _putting;
 
-    public SettingsView(AppController controller, Action done, Action changeDrive)
+    public SettingsView(AppController controller, Action done, Action changeDrive, Action<BackupDrive> compare)
     {
         _controller = controller;
         _done = done;
         ChangeDrive = changeDrive;
+        Compare = compare;
         InitializeComponent();
         _folders = new FolderList(controller, controller.Settings.Folders, warn: true);
         _folders.Changed += () =>
@@ -53,6 +54,8 @@ internal sealed partial class SettingsView : UserControl, IDisposable
     }
 
     private Action ChangeDrive { get; }
+
+    private Action<BackupDrive> Compare { get; }
 
     public void Dispose() => _controller.DrivesChanged -= ShowDrive;
 
@@ -186,6 +189,17 @@ internal sealed partial class SettingsView : UserControl, IDisposable
     private async void OnReport(object sender, RoutedEventArgs e) => await _controller.SaveProblemReportAsync();
 
     private void OnChangeDrive(object sender, RoutedEventArgs e) => ChangeDrive();
+
+    private async void OnCompare(object sender, RoutedEventArgs e)
+    {
+        if (_controller.Drive is { } drive)
+        {
+            Compare(drive);
+            return;
+        }
+
+        await _controller.Ask(new Question("Plug in your backup drive first", "The app needs to look at the files on the drive.", "OK"));
+    }
 
     private async void OnCheckNow(object sender, RoutedEventArgs e)
     {

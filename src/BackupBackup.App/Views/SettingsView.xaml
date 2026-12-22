@@ -23,6 +23,8 @@
                 <TextBlock Style="{StaticResource Section}" Text="Backup drive" />
                 <TextBlock x:Name="DriveText" Style="{StaticResource Body}" />
                 <Button Style="{StaticResource OtherButton}" Content="Use a different drive" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnChangeDrive" />
+                <TextBlock Style="{StaticResource Body}" Text="If you've copied files to the drive yourself, the app can show which have newer versions on this PC and which are only on the drive." Margin="0,16,0,0" />
+                <Button Style="{StaticResource OtherButton}" Content="Compare with this PC" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnCompare" />
 
                 <TextBlock Style="{StaticResource Section}" Text="Reminders" />
                 <TextBlock Style="{StaticResource Body}" Text="If you haven't backed up for a while, a small message appears in the corner of the screen. It only comes during the day, and less often if you leave it." Margin="0,0,0,12" />

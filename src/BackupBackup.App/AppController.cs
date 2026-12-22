@@ -406,6 +406,23 @@ internal sealed class AppController
         .. AllDrives.Where(d => d.IsFitted && d.Backups.Count == 0 && !d.Root.Equals(backupDrive, StringComparison.OrdinalIgnoreCase)).Select(d => d.Root),
     ];
 
+    /// <summary>Compares the files on a drive, other than backups, with this PC. Returns null if the drive can't be read.</summary>
+    public async Task<DriveScan?> CompareDriveAsync(BackupDrive drive, IReadOnlyList<ChosenFolder> folders, CancellationToken cancel)
+    {
+        var places = PersonalPlaces(drive.Root);
+        var chosen = folders.Select(Computer.PathOf).ToList();
+        try
+        {
+            var scan = await Task.Run(() => DriveContents.Scan(drive.Root, places, chosen, cancel), cancel);
+            return Directory.Exists(drive.Root) ? scan : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Write("Couldn't look at the drive", e);
+            return null;
+        }
+    }
+
     public void NoteMentioned(IEnumerable<SuggestedFolder> folders)
     {
         var fresh = folders.Select(f => f.Path).Except(Settings.MentionedFolders, StringComparer.OrdinalIgnoreCase).ToList();

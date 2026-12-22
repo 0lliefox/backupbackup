@@ -1,87 +1,127 @@
 using BackupBackup.Core.Engine;
+using BackupBackup.Core.Programs;
 using BackupBackup.Core.Storage;
 
 namespace BackupBackup.Core.Recovery;
 
-/// <summary>A folder found on the drive, and where its files seem to be on this PC.</summary>
-/// <param name="PcFolder">The folder on this PC that most of its files are in, if any.</param>
-/// <param name="Covered">Whether that folder is already being backed up.</param>
-public sealed record DriveFolder(string Name, int Files, long Bytes, int OnPc, string? PcFolder, bool Covered);
-
-public sealed record DriveFile(string Path, string RelativePath, long Size, DateTime ModifiedUtc);
-
-/// <param name="Incomplete">There were too many files to look at them all.</param>
-public sealed record DriveScan(IReadOnlyList<DriveFolder> Folders, IReadOnlyList<DriveFile> OnlyOnDrive, bool Incomplete)
+/// <summary>A folder on this PC that the drive already has copies of files from.</summary>
+/// <param name="Covered">Whether it's already being backed up.</param>
+public sealed record PcFolder(string Path, bool Covered, int Same, int NewerOnPc, int NewerOnDrive)
 {
-    public bool IsEmpty => Folders.Count == 0;
+    public int Files => Same + NewerOnPc + NewerOnDrive;
+}
 
-    public long OnlyOnDriveBytes => OnlyOnDrive.Sum(f => f.Size);
+/// <param name="OnlineOnly">Kept in OneDrive, so opening it would download it.</param>
+public sealed record DriveFile(string Path, string RelativePath, long Size, DateTime ModifiedUtc, bool OnlineOnly = false);
 
-    /// <summary>Folders on this PC that look worth backing up, because the drive has copies of them but they aren't chosen.</summary>
-    public IReadOnlyList<DriveFolder> Suggestions => Folders.Where(f => !f.Covered && f.PcFolder is not null && f.OnPc >= Math.Max(5, f.Files / 4)).ToList();
+/// <param name="Files">How many files are on the drive.</param>
+/// <param name="Incomplete">There were too many files to look at them all.</param>
+public sealed record DriveScan(int Files, IReadOnlyList<PcFolder> PcFolders, IReadOnlyList<DriveFile> NewerOnDrive, IReadOnlyList<DriveFile> OnlyOnDrive, bool Incomplete)
+{
+    private const int FewestFiles = 5;
+
+    public bool IsEmpty => Files == 0;
+
+    /// <summary>What the PC doesn't have, or only has an older version of.</summary>
+    public IReadOnlyList<DriveFile> WorthCopying { get; } = [.. NewerOnDrive, .. OnlyOnDrive];
+
+    /// <summary>
+    /// Folders worth backing up, because the drive has copies of them but they aren't chosen. One file that has been
+    /// edited since is enough, as the drive's copy is out of date.
+    /// </summary>
+    public IReadOnlyList<PcFolder> Suggestions { get; } = PcFolders.Where(f => !f.Covered && (f.Files >= FewestFiles || f.NewerOnPc > 0)).ToList();
 }
 
 /// <summary>
-/// Looks at files already on a drive before its first backup, for example copies made by hand, and compares them
-/// with this PC. Files are matched by name and size, so this is a guide rather than a guarantee. Nothing on the
-/// drive is changed.
+/// Looks at files already on a drive, for example copies made by hand, and compares them with this PC. Nothing on
+/// the drive is changed. How files are paired is explained in <see cref="DriveMatcher"/>.
 /// </summary>
 public static class DriveContents
 {
     public const string BroughtBackFolder = "From your backup drive";
 
+    private static readonly TimeSpan TimeForReading = TimeSpan.FromSeconds(45);
+
     private static readonly string[] Ignored = ["Backup Backup", "System Volume Information", "$RECYCLE.BIN", "FOUND.*", ".Trashes", ".Spotlight-V100", ".fseventsd", "Windows", "Program Files*", "ProgramData", "AppData"];
+
+    /// <summary>Old copies of Windows are deleted without asking, so nothing should count as being on this PC because of one.</summary>
+    private static readonly string[] IgnoredOnPc = [.. Ignored, "Windows.old*", "$*"];
 
     public static DriveScan Scan(string driveRoot, IReadOnlyList<string> pcPlaces, IReadOnlyList<string> chosenFolders, CancellationToken cancel, int mostFiles = 300_000)
     {
         var onDrive = new List<DriveFile>();
-        var incomplete = !Collect(driveRoot, driveRoot, onDrive, mostFiles, cancel);
+        var incomplete = !Collect(driveRoot, driveRoot, onDrive, mostFiles, [], Ignored, cancel);
         if (onDrive.Count == 0)
         {
-            return new DriveScan([], [], incomplete);
+            return new DriveScan(0, [], [], [], incomplete);
         }
 
-        // Every file on the PC by name and size, remembering where the first one was found.
-        var onPc = new Dictionary<(string, long), string>();
-        foreach (var place in pcPlaces.Where(Directory.Exists))
+        var chosen = chosenFolders.Select(PathNames.Normalise).ToList();
+        var places = pcPlaces.Where(Directory.Exists).Select(PathNames.Normalise).ToList();
+        places = places.Concat(chosen.Where(c => Directory.Exists(c) && !IsInAny(c, places))).Distinct(PathNames.Comparer).ToList();
+        var onPc = new List<DriveFile>();
+        foreach (var place in places)
         {
             var found = new List<DriveFile>();
-            incomplete |= !Collect(place, place, found, mostFiles, cancel);
-            foreach (var file in found)
-            {
-                onPc.TryAdd((Path.GetFileName(file.Path).ToUpperInvariant(), file.Size), file.Path);
-            }
+            incomplete |= !Collect(place, place, found, mostFiles, places.Where(p => p != place).Append(PathNames.Normalise(driveRoot)).ToList(), IgnoredOnPc, cancel);
+            onPc.AddRange(found);
         }
 
-        var folders = new List<DriveFolder>();
-        var onlyOnDrive = new List<DriveFile>();
-        foreach (var group in onDrive.GroupBy(f => TopFolder(f.RelativePath), PathNames.Comparer))
+        var pairs = new DriveMatcher(onPc, path => IsInAny(path, chosen), TimeForReading, cancel).Pair(onDrive);
+
+        // Several old copies of a file on the drive count once, and the best of them decides how it compares.
+        var matched = pairs.Values.GroupBy(p => p.Pc.Path, PathNames.Comparer)
+            .ToDictionary(g => g.Key, g => g.Any(p => p.Match == Match.NewerOnDrive) ? Match.NewerOnDrive : g.Any(p => p.Match == Match.Same) ? Match.Same : Match.NewerOnPc, PathNames.Comparer);
+        var folders = new List<PcFolder>();
+        foreach (var group in matched.Keys.Where(f => IsInAny(f, chosen)).GroupBy(f => chosen.Where(c => PathNames.IsSameOrInside(f, c)).MaxBy(c => c.Length)!, PathNames.Comparer))
         {
-            var votes = new Dictionary<string, int>(PathNames.Comparer);
-            var matched = 0;
-            foreach (var file in group)
-            {
-                if (onPc.TryGetValue((Path.GetFileName(file.Path).ToUpperInvariant(), file.Size), out var pcPath))
-                {
-                    matched++;
-                    if (RootFor(file.RelativePath, group.Key, pcPath) is { } root)
-                    {
-                        votes[root] = votes.GetValueOrDefault(root) + 1;
-                    }
-                }
-                else
-                {
-                    onlyOnDrive.Add(file);
-                }
-            }
-
-            var best = votes.OrderByDescending(v => v.Value).Select(v => v.Key).FirstOrDefault();
-            var covered = best is not null && chosenFolders.Any(c => PathNames.IsSameOrInside(best, c));
-            folders.Add(new DriveFolder(group.Key.Length == 0 ? "Files at the top of the drive" : group.Key, group.Count(), group.Sum(f => f.Size), matched, best, covered));
+            folders.Add(Count(group.Key, true, group, matched));
         }
 
-        return new DriveScan(folders.OrderByDescending(f => f.Files).ToList(), onlyOnDrive, incomplete);
+        foreach (var place in places)
+        {
+            var files = matched.Keys.Where(f => !IsInAny(f, chosen) && places.Where(p => PathNames.IsSameOrInside(f, p)).MaxBy(p => p.Length) == place).ToList();
+            Divide(place, files, places, chosen, isPlace: true, (folder, inside) => folders.Add(Count(folder, false, inside, matched)));
+        }
+
+        return new DriveScan(
+            onDrive.Count,
+            folders.OrderByDescending(f => f.Files).ToList(),
+            onDrive.Where(f => pairs.TryGetValue(f, out var pair) && pair.Match == Match.NewerOnDrive).ToList(),
+            onDrive.Where(f => !pairs.ContainsKey(f)).ToList(),
+            incomplete);
     }
+
+    private static PcFolder Count(string folder, bool covered, IEnumerable<string> files, Dictionary<string, Match> matched)
+    {
+        var counts = files.CountBy(f => matched[f]).ToDictionary();
+        return new PcFolder(folder, covered, counts.GetValueOrDefault(Match.Same), counts.GetValueOrDefault(Match.NewerOnPc), counts.GetValueOrDefault(Match.NewerOnDrive));
+    }
+
+    /// <summary>
+    /// Finds the folders these files are in, as few as possible without including a whole user folder or drive, or
+    /// anything already chosen. Files loose in one of those places can't be suggested without the rest of it.
+    /// </summary>
+    private static void Divide(string folder, List<string> files, List<string> places, List<string> chosen, bool isPlace, Action<string, List<string>> found)
+    {
+        var inside = files.GroupBy(f => FirstFolder(folder, f), PathNames.Comparer).ToList();
+        var loose = inside.Any(g => g.Key.Length == 0);
+        var holdsOthers = isPlace || chosen.Concat(places).Any(c => PathNames.IsSameOrInside(c, folder));
+        if (!holdsOthers && (loose || inside.Count != 1))
+        {
+            found(folder, files);
+            return;
+        }
+
+        foreach (var group in inside.Where(g => g.Key.Length > 0 && FolderSuggestions.IsPersonalFolder(g.Key)))
+        {
+            Divide(Path.Combine(folder, group.Key), group.ToList(), places, chosen, isPlace: false, found);
+        }
+    }
+
+    private static string FirstFolder(string folder, string file) => TopFolder(Path.GetRelativePath(folder, file));
+
+    private static bool IsInAny(string path, List<string> folders) => folders.Any(f => PathNames.IsSameOrInside(path, f));
 
     /// <summary>
     /// Copies files to this PC without replacing anything. A file that's already there with the same size and date
@@ -153,26 +193,9 @@ public static class DriveContents
         return slash < 0 ? "" : relative[..slash];
     }
 
-    /// <summary>Works out which PC folder corresponds to the drive folder, by lining up the ends of the two paths.</summary>
-    private static string? RootFor(string driveRelative, string driveTop, string pcPath)
-    {
-        var below = driveTop.Length == 0 ? driveRelative : driveRelative[(driveTop.Length + 1)..];
-        var depth = below.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries).Length;
-        var root = pcPath;
-        for (var i = 0; i < depth; i++)
-        {
-            root = Path.GetDirectoryName(root);
-            if (root is null)
-            {
-                return null;
-            }
-        }
-
-        return root;
-    }
-
     /// <summary>Lists files, skipping system folders and links. Returns false if it had to stop at the limit.</summary>
-    private static bool Collect(string root, string folder, List<DriveFile> into, int mostFiles, CancellationToken cancel)
+    /// <param name="elsewhere">Places looked at separately. They're skipped, and so is a folder that holds one, such as "C:\Users".</param>
+    private static bool Collect(string root, string folder, List<DriveFile> into, int mostFiles, List<string> elsewhere, string[] ignored, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
         List<FileSystemInfo> items;
@@ -199,19 +222,20 @@ public static class DriveContents
 
             if (item is DirectoryInfo child)
             {
-                if (Scanner.Matches(Ignored, child.Name) || (child.Attributes.HasFlag(FileAttributes.Hidden) && child.Attributes.HasFlag(FileAttributes.System)))
+                if (Scanner.Matches(ignored, child.Name) || (child.Attributes.HasFlag(FileAttributes.Hidden) && child.Attributes.HasFlag(FileAttributes.System))
+                    || elsewhere.Any(e => PathNames.IsSameOrInside(e, child.FullName)))
                 {
                     continue;
                 }
 
-                if (!Collect(root, child.FullName, into, mostFiles, cancel))
+                if (!Collect(root, child.FullName, into, mostFiles, elsewhere, ignored, cancel))
                 {
                     return false;
                 }
             }
             else if (item is FileInfo file && !Scanner.Matches(["desktop.ini", "thumbs.db", ".ds_store", "._*"], file.Name))
             {
-                into.Add(new DriveFile(file.FullName, Path.GetRelativePath(root, file.FullName), file.Length, file.LastWriteTimeUtc));
+                into.Add(new DriveFile(file.FullName, Path.GetRelativePath(root, file.FullName), file.Length, file.LastWriteTimeUtc, Scanner.IsOnlineOnly(file)));
             }
         }
 

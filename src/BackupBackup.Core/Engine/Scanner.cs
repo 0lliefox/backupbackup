@@ -82,8 +82,7 @@ public static class Scanner
                 }
                 else if (item is FileInfo file)
                 {
-                    var onlineOnly = (file.Attributes & (RecallOnOpen | RecallOnDataAccess)) != 0;
-                    files.Add(new SourceFile(PathNames.Combine(source.DriveFolder, itemRelative), file.FullName, file.Length, file.LastWriteTimeUtc, onlineOnly, source.Program));
+                    files.Add(new SourceFile(PathNames.Combine(source.DriveFolder, itemRelative), file.FullName, file.Length, file.LastWriteTimeUtc, IsOnlineOnly(file), source.Program));
                 }
             }
             catch (FileNotFoundException)
@@ -96,6 +95,9 @@ public static class Scanner
             }
         }
     }
+
+    /// <summary>Kept in OneDrive or similar, with only its name on this PC. Opening it would download it.</summary>
+    internal static bool IsOnlineOnly(FileInfo file) => (file.Attributes & (RecallOnOpen | RecallOnDataAccess)) != 0;
 
     internal static bool Matches(IEnumerable<string> patterns, string name) =>
         patterns.Any(p => FileSystemName.MatchesSimpleExpression(p, name, ignoreCase: true));
