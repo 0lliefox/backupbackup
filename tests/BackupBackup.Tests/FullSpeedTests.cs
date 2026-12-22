@@ -347,10 +347,9 @@ public sealed class FullSpeedTests : IDisposable
     [Fact]
     public void Full_speed_is_gentler_on_a_spinning_or_unknown_disk()
     {
-        Assert.Equal(4, Pace.AtFullSpeed(spinning: false, processors: 8).FilesAtOnce);
-        Assert.Equal(2, Pace.AtFullSpeed(spinning: false, processors: 1).FilesAtOnce);
-        Assert.Equal(Pace.AtFullSpeed(spinning: true, processors: 8), Pace.AtFullSpeed(spinning: null, processors: 8));
-        Assert.Equal(2, Pace.AtFullSpeed(spinning: true, processors: 8).FilesAtOnce);
+        Assert.Equal(4, Pace.AtFullSpeed(spinning: false).FilesAtOnce);
+        Assert.Equal(2, Pace.AtFullSpeed(spinning: true).FilesAtOnce);
+        Assert.Equal(Pace.AtFullSpeed(spinning: true), Pace.AtFullSpeed(spinning: null));
     }
 
     [Fact]

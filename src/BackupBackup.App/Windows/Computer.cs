@@ -78,7 +78,7 @@ internal static class Computer
     {
         var disks = sources.Select(s => Path.GetPathRoot(s.Path)).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Select(Drives.IsSpinning).ToList();
         bool? spinning = disks.Contains(true) ? true : disks.Contains(null) ? null : false;
-        var pace = Pace.AtFullSpeed(spinning, Environment.ProcessorCount);
+        var pace = Pace.AtFullSpeed(spinning);
         Log.Write($"Full speed is {pace.FilesAtOnce} files at once: disk is {(spinning is { } s ? s ? "a hard disk" : "an SSD" : "unknown")}, {Environment.ProcessorCount} processors");
         return pace;
     }
