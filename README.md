@@ -12,7 +12,7 @@ Back up your important folders to an external drive. Plug it in, press one butto
 2. Open it. If Windows says it protected your PC, choose **More info**, then **Run anyway**. The app isn't signed yet.
 3. Plug in your drive and follow the steps.
 
-Needs 64-bit Windows 11. Windows 10 hasn't been tested. The app updates itself.
+Needs 64-bit Windows 10 or 11. The app updates itself.
 
 ## What it does
 
