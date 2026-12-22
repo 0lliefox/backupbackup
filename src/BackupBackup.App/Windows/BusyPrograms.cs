@@ -10,13 +10,15 @@ namespace BackupBackup.App.Windows;
 /// </summary>
 internal sealed class BusyPrograms : IDisposable
 {
-    /// <summary>Lighter use than this made no difference to a backup when measured.</summary>
-    private const double BusyShareOfPc = 0.4;
+    /// <summary>A backup only slowed down when measured once there was hardly any processor time to spare.</summary>
+    private const double FullyBusy = 0.9;
+    private const double LargeShare = 0.4;
     private const double BusyBytesPerSecond = 25 * 1024 * 1024;
     private static readonly TimeSpan LookEvery = TimeSpan.FromSeconds(8);
     private readonly Timer _timer;
     private Dictionary<int, Use> _before = [];
     private long _at;
+    private long _idleBefore;
     private string? _suspect;
     private int _looking;
 
@@ -41,8 +43,12 @@ internal sealed class BusyPrograms : IDisposable
         {
             var seconds = Stopwatch.GetElapsedTime(_at).TotalSeconds;
             _at = Stopwatch.GetTimestamp();
+            GetSystemTimes(out var idle, out _, out _);
+            var available = seconds * Environment.ProcessorCount;
+            var fullyBusy = TimeSpan.FromTicks(idle - _idleBefore).TotalSeconds < (1 - FullyBusy) * available;
+            _idleBefore = idle;
             var now = new Dictionary<int, Use>();
-            var programs = new Dictionary<string, (double Processor, double Bytes, string? Title)>(StringComparer.OrdinalIgnoreCase);
+            var programs = new Dictionary<string, (double Processor, double Bytes)>(StringComparer.OrdinalIgnoreCase);
             foreach (var process in Process.GetProcesses())
             {
                 using (process)
@@ -58,16 +64,16 @@ internal sealed class BusyPrograms : IDisposable
                         var sum = programs.GetValueOrDefault(process.ProcessName);
                         programs[process.ProcessName] = (
                             sum.Processor + (use.Processor - before.Processor).TotalSeconds,
-                            sum.Bytes + (use.Bytes - before.Bytes),
-                            sum.Title ?? NameIfClosable(process));
+                            sum.Bytes + (use.Bytes - before.Bytes));
                     }
                 }
             }
 
             _before = now;
-            var busiest = programs.Values
-                .Where(p => p.Title is not null && (p.Processor > BusyShareOfPc * seconds * Environment.ProcessorCount || p.Bytes > BusyBytesPerSecond * seconds))
-                .OrderByDescending(p => p.Processor).FirstOrDefault().Title;
+            var busiest = programs
+                .Where(p => (fullyBusy && p.Value.Processor > LargeShare * available) || p.Value.Bytes > BusyBytesPerSecond * seconds)
+                .OrderByDescending(p => p.Value.Processor)
+                .Select(p => NameIfClosable(p.Key)).FirstOrDefault(name => name is not null);
             Busiest = busiest == _suspect ? busiest : null;
             _suspect = busiest;
         }
@@ -96,23 +102,42 @@ internal sealed class BusyPrograms : IDisposable
         }
     }
 
-    private static string? NameIfClosable(Process process)
+    /// <summary>Only asked about programs already known to be busy, because it means reading each one from the disk.</summary>
+    private static string? NameIfClosable(string processName)
     {
         // The desktop itself belongs to Explorer, which can't be closed.
-        if (process.MainWindowHandle == 0 || process.ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase))
+        if (processName.Equals("explorer", StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
-        try
+        string? found = null;
+        foreach (var process in Process.GetProcessesByName(processName))
         {
-            return process.MainModule?.FileVersionInfo.FileDescription is { Length: > 0 } name ? name : process.ProcessName;
+            using (process)
+            {
+                if (found is not null || process.MainWindowHandle == 0)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    found = process.MainModule?.FileVersionInfo.FileDescription is { Length: > 0 } name ? name : processName;
+                }
+                catch (Exception e) when (e is Win32Exception or InvalidOperationException or IOException)
+                {
+                    found = processName;
+                }
+            }
         }
-        catch (Exception e) when (e is Win32Exception or InvalidOperationException or IOException)
-        {
-            return process.ProcessName;
-        }
+
+        return found;
     }
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
 
     [DllImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

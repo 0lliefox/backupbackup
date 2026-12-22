@@ -43,12 +43,12 @@ public enum ProblemKind
     NoPermission,
     TooBigForDrive,
     CouldNotRead,
-
-    /// <summary>The PC's own disk failed to read it, which usually means the disk is wearing out.</summary>
-    DiskFailing,
     CouldNotSave,
     Damaged,
     MissingFromDrive,
+
+    /// <summary>The PC's own disk failed to read it, which usually means the disk is wearing out.</summary>
+    DiskFailing,
 }
 
 /// <summary>One file or folder that wasn't saved. The path is shown on screen but never leaves the PC.</summary>
