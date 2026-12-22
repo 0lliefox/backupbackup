@@ -10,13 +10,15 @@ public sealed class CrashTests : IDisposable
 
     public void Dispose() => _folders.Dispose();
 
-    public static TheoryData<string, int> Steps()
+    public static TheoryData<string, int, int> Steps()
     {
-        var data = new TheoryData<string, int>();
+        var data = new TheoryData<string, int, int>();
         foreach (var step in new[] { "created", "part copied", "copied", "checked", "recorded", "old copy set aside", "placed", "noted" })
         {
-            data.Add(step, 0);
-            data.Add(step, 1);
+            data.Add(step, 0, 1);
+            data.Add(step, 1, 1);
+            data.Add(step, 1, 4);
+            data.Add(step, 3, 4);
         }
 
         return data;
@@ -24,9 +26,9 @@ public sealed class CrashTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Steps))]
-    public void A_good_copy_survives_a_crash_and_the_next_backup_finishes(string step, int passes)
+    public void A_good_copy_survives_a_crash_and_the_next_backup_finishes(string step, int passes, int atOnce)
     {
-        string[] names = ["a.txt", "b.txt", "c.txt"];
+        string[] names = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
         foreach (var name in names)
         {
             _folders.Write(name, "old " + name);
@@ -38,7 +40,7 @@ public sealed class CrashTests : IDisposable
             _folders.Write(name, "new " + name, Later);
         }
 
-        Crash(step, passes);
+        Crash(step, passes, atOnce);
 
         // Straight after the crash, every file still has a complete copy somewhere on the drive.
         foreach (var name in names)
@@ -69,17 +71,17 @@ public sealed class CrashTests : IDisposable
         _folders.Write("a.txt", "a");
         _folders.Write("b.txt", "b");
 
-        Crash(step, 1);
+        Crash(step, 1, atOnce: 1);
 
         Assert.All(_folders.Store.ListFiles(), f => Assert.Equal(Path.GetFileNameWithoutExtension(f.FullPath), File.ReadAllText(f.FullPath)));
         Assert.True(_folders.Run().EverythingSaved);
         Assert.Equal("b", _folders.ReadSaved("b.txt"));
     }
 
-    private void Crash(string step, int passes)
+    private void Crash(string step, int passes, int atOnce)
     {
         var host = Path.Combine(AppContext.BaseDirectory, "BackupBackup.CrashHost.dll");
-        using var process = Process.Start(new ProcessStartInfo("dotnet", [host, _folders.Source, _folders.Store.Folder, step, passes.ToString()])
+        using var process = Process.Start(new ProcessStartInfo("dotnet", [host, _folders.Source, _folders.Store.Folder, step, passes.ToString(), atOnce.ToString()])
         {
             RedirectStandardError = true,
         })!;

@@ -33,6 +33,9 @@ public static class Wording
         BackupOutcome.Finished when result.Problems.Any(p => p.Kind == ProblemKind.MissingFromDrive) => new(
             "Some files have gone from the drive",
             "A check found files that used to be in your backup but aren't on the drive any more, and this PC doesn't have them either. Everything else is backed up."),
+        BackupOutcome.Finished when result.Problems.Any(p => p.Kind == ProblemKind.DiskFailing) => new(
+            "This PC's disk may be failing",
+            $"{Files(result.Problems.Count)} couldn't be saved. Your other files are safe on the drive. Ask someone to look at this PC soon, and use it as little as you can until then."),
         BackupOutcome.Finished => new(
             "Nearly everything is backed up",
             $"{Files(result.Problems.Count)} couldn't be saved this time. Your other files are safe on the drive."),
@@ -89,6 +92,7 @@ public static class Wording
         ProblemKind.NoPermission => new("Windows wouldn't allow it", "Windows blocked access to these. Ask someone who knows this PC to check them."),
         ProblemKind.TooBigForDrive => new("Too big for this drive", "The way this drive is set up, it can't hold files over 4 GB. Ask someone to help change that. The drive would need to be emptied first."),
         ProblemKind.CouldNotRead => new("Couldn't be read", "These files may be damaged. Try opening one to check it."),
+        ProblemKind.DiskFailing => new("This PC couldn't read these", "The disk inside this PC may be wearing out. Try again, because it sometimes works another time. If these files matter, ask someone about recovering them."),
         ProblemKind.CouldNotSave => new("Couldn't be saved", "Try again. If it keeps happening, the drive may need checking."),
         ProblemKind.Damaged => new("May be damaged", "The copy on the drive isn't the same as when it was saved. Open the file to check it, and look for an older version if it's wrong."),
         ProblemKind.MissingFromDrive => new("No longer on the drive", "Someone may have deleted or moved these on the drive. If you didn't expect this, ask someone to take a look."),
@@ -157,6 +161,14 @@ public static class Wording
 
         return $"{value.ToString(unit < 3 || value >= 100 ? "0" : "0.#", English)} {units[unit]}";
     }
+
+    /// <summary>For example "48 MB and 770 files a second", or null when there's nothing to say.</summary>
+    public static string? Speed(double bytesPerSecond, double filesPerSecond) => (bytesPerSecond, filesPerSecond) switch
+    {
+        ( < 1, _) => null,
+        (_, < 2) => $"{Size((long)bytesPerSecond)} a second",
+        _ => $"{Size((long)bytesPerSecond)} and {Files((int)filesPerSecond)} a second",
+    };
 
     public static string TimeLeft(TimeSpan time) => time.TotalMinutes switch
     {

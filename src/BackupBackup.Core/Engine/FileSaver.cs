@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using BackupBackup.Core.Security;
 using BackupBackup.Core.Storage;
@@ -11,52 +12,21 @@ internal sealed class SourceChangedException : IOException;
 internal sealed class SourceReadException(Exception inner) : IOException("The file could not be read.", inner);
 
 /// <summary>
-/// Saves one file at a time so that a good copy exists at every moment:
+/// Saves files so that a good copy exists at every moment:
 /// copy to a holding area, read it back and check it, set the old copy aside, then move the new one into place.
 /// Replacements are written down first, so <see cref="SettleUnfinished"/> can complete them after a crash.
+/// Several files can be copied and checked at once, but they're moved into place one by one.
 /// </summary>
-internal sealed class FileSaver(BackupStore store, BackupIndex index, EngineOptions options, byte[]? dataKey, Pacer pacer)
+internal sealed class FileSaver(BackupStore store, BackupIndex index, EngineOptions options, byte[]? dataKey, CancellationToken stop)
 {
     private const int BufferSize = 1024 * 1024;
-    private readonly byte[] _buffer = new byte[BufferSize];
+    private readonly Lock _placing = new();
+    private readonly ConcurrentStack<Worker> _workers = new();
 
-    /// <summary>Finishes or undoes replacements that were interrupted, then clears the holding area.</summary>
+    /// <summary>Finishes or undoes replacements that were interrupted, then clears the holding area. Only for when nothing is being saved.</summary>
     public void SettleUnfinished()
     {
-        foreach (var pending in index.Pending)
-        {
-            var final = store.PathFor(pending.Key);
-            var incoming = PathNames.ToFullPath(store.IncomingFolder, pending.Incoming);
-            var older = pending.OlderVersion is null ? null : PathNames.ToFullPath(store.OlderVersionsFolder, pending.OlderVersion);
-
-            // The incoming copy was checked before the record was written, but check again: it's cheap insurance.
-            if (File.Exists(incoming) && new FileInfo(incoming).Length == pending.StoredSize && StoredHash.Compute(incoming) == pending.Entry.StoredHash)
-            {
-                if (File.Exists(final))
-                {
-                    SetAside(final, older is not null && !File.Exists(older) ? older : NewVersionPath(pending.Key));
-                }
-
-                Directory.CreateDirectory(Path.GetDirectoryName(final)!);
-                File.Move(incoming, final);
-                index.Saved(pending.Key, pending.Entry, durable: true);
-            }
-            else if (File.Exists(final) && new FileInfo(final).Length == pending.StoredSize && IsSameTime(File.GetLastWriteTimeUtc(final), pending.Entry.ModifiedUtc))
-            {
-                index.Saved(pending.Key, pending.Entry, durable: true);
-            }
-            else
-            {
-                if (!File.Exists(final) && older is not null && File.Exists(older))
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(final)!);
-                    File.Move(older, final);
-                }
-
-                index.Forget(pending.Key);
-            }
-        }
-
+        SettleReplacements();
         Directory.CreateDirectory(store.IncomingFolder);
         foreach (var leftover in Directory.EnumerateFiles(store.IncomingFolder))
         {
@@ -64,34 +34,89 @@ internal sealed class FileSaver(BackupStore store, BackupIndex index, EngineOpti
         }
     }
 
+    /// <summary>Finishes or undoes replacements that were interrupted, leaving alone any files still being copied.</summary>
+    public void SettleReplacements()
+    {
+        lock (_placing)
+        {
+            foreach (var pending in index.Pending)
+            {
+                Settle(pending);
+            }
+        }
+    }
+
+    private void Settle(PendingReplace pending)
+    {
+        var final = store.PathFor(pending.Key);
+        var incoming = PathNames.ToFullPath(store.IncomingFolder, pending.Incoming);
+        var older = pending.OlderVersion is null ? null : PathNames.ToFullPath(store.OlderVersionsFolder, pending.OlderVersion);
+
+        // The incoming copy was checked before the record was written, but check again: it's cheap insurance.
+        if (File.Exists(incoming) && new FileInfo(incoming).Length == pending.StoredSize && StoredHash.Compute(incoming) == pending.Entry.StoredHash)
+        {
+            if (File.Exists(final))
+            {
+                SetAside(final, older is not null && !File.Exists(older) ? older : NewVersionPath(pending.Key));
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(final)!);
+            File.Move(incoming, final);
+            index.Saved(pending.Key, pending.Entry, durable: true);
+        }
+        else if (File.Exists(final) && new FileInfo(final).Length == pending.StoredSize && IsSameTime(File.GetLastWriteTimeUtc(final), pending.Entry.ModifiedUtc))
+        {
+            index.Saved(pending.Key, pending.Entry, durable: true);
+        }
+        else
+        {
+            if (!File.Exists(final) && older is not null && File.Exists(older))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(final)!);
+                File.Move(older, final);
+            }
+
+            index.Forget(pending.Key);
+        }
+    }
+
     public void Save(SourceFile file, Action<long> copied, CancellationToken cancel)
     {
+        var worker = _workers.TryPop(out var free) ? free : new Worker(new byte[BufferSize], new Pacer(options, stop));
         var incomingName = Guid.NewGuid().ToString("N");
         var incoming = Path.Combine(store.IncomingFolder, incomingName);
         try
         {
-            var (size, modified, hash) = CopyIn(file, incoming, copied, cancel);
+            var (size, modified, hash) = CopyIn(file, incoming, worker, copied, cancel);
             Checkpoint("copied");
-            if (StoredHash.Compute(incoming, cancel, pacer.Rest) != hash)
+            if (StoredHash.Compute(incoming, cancel, worker.Pacer.Rest) != hash)
             {
                 throw new IOException("The copy on the drive didn't match the original.");
             }
 
             File.SetLastWriteTimeUtc(incoming, modified);
             Checkpoint("checked");
-            Place(file.Key, incomingName, incoming, new IndexEntry(size, modified, hash));
+            lock (_placing)
+            {
+                Place(file.Key, incomingName, incoming, new IndexEntry(size, modified, hash));
+            }
         }
         catch
         {
             TryDelete(incoming);
             throw;
         }
+        finally
+        {
+            _workers.Push(worker);
+        }
     }
 
     private static bool IsSameTime(DateTime a, DateTime b) => (a - b).Duration() <= ChangeFinder.TimeTolerance;
 
-    private (long Size, DateTime Modified, string Hash) CopyIn(SourceFile file, string incoming, Action<long> copied, CancellationToken cancel)
+    private (long Size, DateTime Modified, string Hash) CopyIn(SourceFile file, string incoming, Worker worker, Action<long> copied, CancellationToken cancel)
     {
+        var buffer = worker.Buffer;
         using var source = OpenSource(file.FullPath);
         var (size, modified) = ReadSource(() => (source.Length, File.GetLastWriteTimeUtc(file.FullPath)));
         using var output = new FileStream(incoming, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 0);
@@ -105,7 +130,11 @@ internal sealed class FileSaver(BackupStore store, BackupIndex index, EngineOpti
             while (true)
             {
                 cancel.ThrowIfCancellationRequested();
-                var read = ReadSource(() => source.Read(_buffer, 0, _buffer.Length));
+                var read = ReadSource(() =>
+                {
+                    Checkpoint("reading");
+                    return source.Read(buffer, 0, buffer.Length);
+                });
                 if (read == 0)
                 {
                     break;
@@ -118,10 +147,10 @@ internal sealed class FileSaver(BackupStore store, BackupIndex index, EngineOpti
                     throw new SourceChangedException();
                 }
 
-                writer.Write(_buffer, 0, read);
+                writer.Write(buffer, 0, read);
                 copied(read);
                 Checkpoint("part copied");
-                pacer.Rest();
+                worker.Pacer.Rest();
             }
         }
         finally
@@ -248,6 +277,9 @@ internal sealed class FileSaver(BackupStore store, BackupIndex index, EngineOpti
     }
 
     private void Checkpoint(string step) => options.Checkpoint?.Invoke(step);
+
+    /// <summary>What one file at a time needs while it's being copied.</summary>
+    private sealed record Worker(byte[] Buffer, Pacer Pacer);
 
     private sealed class HashingStream(Stream inner) : Stream
     {

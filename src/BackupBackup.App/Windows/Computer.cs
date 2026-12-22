@@ -73,6 +73,16 @@ internal static class Computer
         return [.. folders, .. programs.Where(p => settings.Includes(p.Program)).SelectMany(p => p.Sources)];
     }
 
+    /// <summary>How much this PC can save at once without its disks getting in their own way.</summary>
+    public static Pace FullSpeedFor(IEnumerable<BackupSource> sources)
+    {
+        var disks = sources.Select(s => Path.GetPathRoot(s.Path)).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Select(Drives.IsSpinning).ToList();
+        bool? spinning = disks.Contains(true) ? true : disks.Contains(null) ? null : false;
+        var pace = Pace.AtFullSpeed(spinning, Environment.ProcessorCount);
+        Log.Write($"Full speed is {pace.FilesAtOnce} files at once: disk is {(spinning is { } s ? s ? "a hard disk" : "an SSD" : "unknown")}, {Environment.ProcessorCount} processors");
+        return pace;
+    }
+
     public static EngineOptions EngineOptionsFor(BackupDrive drive)
     {
         var running = new Dictionary<string, (bool Running, long At)>(StringComparer.OrdinalIgnoreCase);

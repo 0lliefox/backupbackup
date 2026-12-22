@@ -51,7 +51,7 @@ public static class Scanner
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            problems.Add(new FileProblem(e is UnauthorizedAccessException ? ProblemKind.NoPermission : ProblemKind.CouldNotRead, folder.FullName, source.Program));
+            problems.Add(new FileProblem(Describe(e), folder.FullName, source.Program));
             return;
         }
 
@@ -91,10 +91,13 @@ public static class Scanner
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                problems.Add(new FileProblem(e is UnauthorizedAccessException ? ProblemKind.NoPermission : ProblemKind.CouldNotRead, item.FullName, source.Program));
+                problems.Add(new FileProblem(Describe(e), item.FullName, source.Program));
             }
         }
     }
+
+    private static ProblemKind Describe(Exception e) =>
+        e is UnauthorizedAccessException ? ProblemKind.NoPermission : DiskTrouble.IsCause(e) ? ProblemKind.DiskFailing : ProblemKind.CouldNotRead;
 
     /// <summary>Kept in OneDrive or similar, with only its name on this PC. Opening it would download it.</summary>
     internal static bool IsOnlineOnly(FileInfo file) => (file.Attributes & (RecallOnOpen | RecallOnDataAccess)) != 0;

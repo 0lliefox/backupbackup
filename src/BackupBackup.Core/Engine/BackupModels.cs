@@ -43,6 +43,9 @@ public enum ProblemKind
     NoPermission,
     TooBigForDrive,
     CouldNotRead,
+
+    /// <summary>The PC's own disk failed to read it, which usually means the disk is wearing out.</summary>
+    DiskFailing,
     CouldNotSave,
     Damaged,
     MissingFromDrive,
@@ -65,7 +68,18 @@ public enum BackupPhase
 /// <param name="LastCheckedUtc">When every file was last read back and checked, or null if that hasn't happened yet.</param>
 public sealed record BackupTotals(int Files, long Bytes, DateTime? LastCheckedUtc);
 
-public sealed record BackupProgress(BackupPhase Phase, int FilesDone, int FilesTotal, long BytesDone, long BytesTotal);
+public sealed record BackupProgress(BackupPhase Phase, int FilesDone, int FilesTotal, long BytesDone, long BytesTotal)
+{
+    /// <summary>Counts files and their sizes equally, so it keeps moving through many small files as well as a few large ones.</summary>
+    public double Fraction
+    {
+        get
+        {
+            var files = FilesTotal == 0 ? 1 : (double)FilesDone / FilesTotal;
+            return Math.Clamp(BytesTotal == 0 ? files : (files + ((double)BytesDone / BytesTotal)) / 2, 0, 1);
+        }
+    }
+}
 
 public enum BackupOutcome
 {
@@ -113,6 +127,9 @@ public sealed record EngineOptions
 
     /// <summary>Whether someone is using the PC right now. If so, the backup takes short rests to keep out of their way.</summary>
     public Func<bool> IsInUse { get; init; } = () => false;
+
+    /// <summary>How many files to save at once. Asked before each file, so it can change part way through.</summary>
+    public Func<Pace> Pace { get; init; } = () => Engine.Pace.OneAtATime;
 
     public IReadOnlyList<ProgramFileRule> ProgramFiles { get; init; } = [];
 

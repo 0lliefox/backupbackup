@@ -22,6 +22,7 @@ internal static class Drives
     private const uint QueryStorageProperty = 0x2D1400;
     private const uint GetDeviceNumber = 0x2D1080;
     private const int BusUsb = 7;
+    private const byte SeekPenalty = 7;
 
     public static IReadOnlyList<BackupDrive> List()
     {
@@ -116,6 +117,21 @@ internal static class Drives
         var answer = new byte[1024];
         return DeviceIoControl(volume, QueryStorageProperty, query, query.Length, answer, answer.Length, out var length, 0)
             && length >= 32 && BitConverter.ToInt32(answer, 28) == BusUsb;
+    }
+
+    /// <summary>Whether a disk has to move to reach each file, as a hard disk does and an SSD doesn't. Null if Windows doesn't know.</summary>
+    public static bool? IsSpinning(string root)
+    {
+        using var volume = OpenVolume(root);
+        if (volume.IsInvalid)
+        {
+            return null;
+        }
+
+        var query = new byte[12];
+        query[0] = SeekPenalty;
+        var answer = new byte[12];
+        return DeviceIoControl(volume, QueryStorageProperty, query, query.Length, answer, answer.Length, out var length, 0) && length >= 9 ? answer[8] != 0 : null;
     }
 
     private static SafeFileHandle OpenVolume(string root) =>

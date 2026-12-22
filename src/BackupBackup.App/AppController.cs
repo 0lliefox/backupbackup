@@ -69,6 +69,8 @@ internal sealed class AppController
     private bool _lookAgain;
     private bool _removed;
     private bool _askingToStop;
+    private volatile bool _fullSpeed;
+    private BusyPrograms? _busyPrograms;
     private string? _askedAboutSerial;
     private DateTime _lastUpdateCheck = DateTime.MinValue;
 
@@ -324,13 +326,21 @@ internal sealed class AppController
             var progress = _progress!;
             result = await Task.Run(() =>
             {
-                var engine = new BackupEngine(store, Computer.EngineOptionsFor(drive) with { CheckNow = checkNow }, store.IsLocked ? key : null);
-                return engine.Run(Computer.SourcesFor(Settings), progress, saveUnusualChanges, stop);
+                var sources = Computer.SourcesFor(Settings);
+                var fullSpeed = new Lazy<Pace>(() => Computer.FullSpeedFor(sources));
+                var options = Computer.EngineOptionsFor(drive) with
+                {
+                    CheckNow = checkNow,
+                    IsInUse = () => !_fullSpeed && Computer.IsInUse(),
+                    Pace = () => _fullSpeed ? fullSpeed.Value : Pace.OneAtATime,
+                };
+                return new BackupEngine(store, options, store.IsLocked ? key : null).Run(sources, progress, saveUnusualChanges, stop);
             });
         }
         catch (Exception e)
         {
             End();
+            _fullSpeed = false;
             ShowOutcome(new HomeState(Look.Attention, Wording.Unexpected.Title, Wording.Unexpected.Detail, new HomeButton("Try again", () => BackUpAsync().Forget())));
             await ReportAsync(AlertKind.BackupFailed, e);
             return;
@@ -350,6 +360,9 @@ internal sealed class AppController
             LastBackupUtc = result.Outcome == BackupOutcome.Finished ? now : s.LastBackupUtc,
             RemindersSinceBackup = result.Outcome == BackupOutcome.Finished ? 0 : s.RemindersSinceBackup,
         });
+
+        // Still wanted if the drive was only unplugged, since the same backup is about to carry on.
+        _fullSpeed &= result.Outcome == BackupOutcome.DriveUnplugged;
         ShowResult(result);
         var shown = State;
         if (Alert.ForResult(result, now) is { } alert)
@@ -495,6 +508,14 @@ internal sealed class AppController
     }
 
     private HomeButton StopButton => new("Stop safely", () => ConfirmStopAsync().Forget());
+
+    /// <summary>For a first backup, when getting it finished matters more than using the PC meanwhile.</summary>
+    private HomeButton SpeedButton => new(_fullSpeed ? "Go easier on the PC" : "Full speed", () =>
+    {
+        _fullSpeed = !_fullSpeed;
+        Log.Write(_fullSpeed ? "Full speed chosen" : "Full speed turned off");
+        ShowProgress();
+    });
 
     private HomeButton RemoveButton => new("Safely remove drive", () => RemoveDriveAsync().Forget());
 
@@ -876,6 +897,7 @@ internal sealed class AppController
         _stop = new CancellationTokenSource();
         _progress = new LatestProgress();
         Computer.StayAwake(true);
+        _busyPrograms = activity == Activity.Saving ? new BusyPrograms() : null;
         Show(state);
         _progressTimer.Start();
     }
@@ -884,6 +906,8 @@ internal sealed class AppController
     {
         _progressTimer.Stop();
         Computer.StayAwake(false);
+        _busyPrograms?.Dispose();
+        _busyPrograms = null;
         Activity = Activity.None;
         _stop?.Dispose();
         _stop = null;
@@ -902,7 +926,7 @@ internal sealed class AppController
 
         if (_stop?.IsCancellationRequested == true)
         {
-            Show(State with { Title = "Stopping safely", Detail = "Finishing the current file.", Secondary = null });
+            Show(State with { Title = "Stopping safely", Detail = "Finishing the current file.", Primary = null, Secondary = null });
         }
         else if (latest.Phase == BackupPhase.Verifying)
         {
@@ -912,6 +936,7 @@ internal sealed class AppController
                 Title = "Checking your backup",
                 Detail = $"Your files are saved. Now making sure the drive can still read them, which happens once a month. {latest.FilesDone:N0} of {Wording.Files(latest.FilesTotal)} checked.",
                 Fraction = latest.FilesTotal == 0 ? 1 : (double)latest.FilesDone / latest.FilesTotal,
+                Primary = null,
                 Secondary = new HomeButton("Stop checking", Stop),
             });
         }
@@ -921,17 +946,32 @@ internal sealed class AppController
         }
         else if (latest.Phase == BackupPhase.Finishing || latest.FilesTotal == 0)
         {
-            Show(State with { Detail = "Nearly done. Keep the drive plugged in.", Fraction = 1 });
+            Show(State with { Detail = "Nearly done. Keep the drive plugged in.", Fraction = 1, Primary = null });
         }
         else
         {
             var left = progress.TimeLeft is { } time ? $" {Wording.TimeLeft(time)}." : "";
             Show(State with
             {
-                Detail = $"{latest.FilesDone:N0} of {Wording.Files(latest.FilesTotal)}.{left} Keep the drive plugged in.",
-                Fraction = latest.BytesTotal == 0 ? (double)latest.FilesDone / latest.FilesTotal : Math.Clamp((double)latest.BytesDone / latest.BytesTotal, 0, 1),
+                Detail = $"{latest.FilesDone:N0} of {Wording.Files(latest.FilesTotal)}.{left} Keep the drive plugged in.\n\n{SavingNote(progress)}".TrimEnd(),
+                Fraction = latest.Fraction,
+                Primary = Activity == Activity.Saving ? SpeedButton : null,
             });
         }
+    }
+
+    /// <summary>How fast it's going, and anything worth knowing about why.</summary>
+    private string SavingNote(LatestProgress progress)
+    {
+        if (progress.IsStuck)
+        {
+            return "One file is taking a long time. It's still working, so leave it running.";
+        }
+
+        var speed = progress.Speed is { } now ? $"Saving {now}. " : "";
+        return Activity != Activity.Saving ? speed
+            : _busyPrograms?.Busiest is { } program ? $"{speed}{program} is keeping this PC busy. Closing it would speed this up."
+            : speed + (_fullSpeed ? "This PC may be slow until it's finished." : "");
     }
 
     /// <summary>Reminders, alerts and updates. Runs every few minutes and is careful to do nothing during a backup.</summary>
@@ -992,21 +1032,17 @@ internal sealed class AppController
     /// <summary>Keeps the newest progress for the window to read, so a fast backup doesn't flood it.</summary>
     private sealed class LatestProgress : IProgress<BackupProgress>
     {
+        private readonly SpeedMeter _meter = new();
         private long _savingSince;
 
         public BackupProgress? Latest { get; private set; }
 
         /// <summary>An estimate once there's enough to go on.</summary>
-        public TimeSpan? TimeLeft
-        {
-            get
-            {
-                var elapsed = TimeSpan.FromMilliseconds(Environment.TickCount64 - _savingSince);
-                return Latest is { Phase: BackupPhase.Saving, BytesDone: > 0 } p && elapsed > TimeSpan.FromSeconds(4)
-                    ? elapsed * ((double)(p.BytesTotal - p.BytesDone) / p.BytesDone)
-                    : null;
-            }
-        }
+        public TimeSpan? TimeLeft => Measure() is { } p ? _meter.TimeLeft(p.FilesTotal - p.FilesDone, p.BytesTotal - p.BytesDone) : null;
+
+        public string? Speed => Measure() is null ? null : Wording.Speed(_meter.BytesPerSecond, _meter.FilesPerSecond);
+
+        public bool IsStuck => Measure() is not null && _meter.IsStuck;
 
         public void Report(BackupProgress value)
         {
@@ -1016,6 +1052,18 @@ internal sealed class AppController
             }
 
             Latest = value;
+        }
+
+        /// <summary>Only called by the window, which looks often enough to notice when nothing is moving.</summary>
+        private BackupProgress? Measure()
+        {
+            if (Latest is not { Phase: BackupPhase.Saving } latest)
+            {
+                return null;
+            }
+
+            _meter.Add(TimeSpan.FromMilliseconds(Environment.TickCount64 - _savingSince), latest.FilesDone, latest.BytesDone);
+            return latest;
         }
     }
 }

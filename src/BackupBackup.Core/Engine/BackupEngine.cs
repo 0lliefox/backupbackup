@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using BackupBackup.Core.Storage;
 
 namespace BackupBackup.Core.Engine;
@@ -12,6 +13,12 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
     private const int UnixDiskFull = 28;
     private const int CloudFileErrorsFrom = 358;
     private const int CloudFileErrorsTo = 404;
+
+    /// <summary>Files this large go last, so a PC that's failing gives up everything else first.</summary>
+    private const long Large = 100L * 1024 * 1024;
+
+    /// <summary>A failing disk can take minutes over each file it can't read, so trying them again has to end somewhere.</summary>
+    private static readonly TimeSpan LongestReread = TimeSpan.FromMinutes(10);
 
     /// <summary>Works out what a backup would save, without saving anything.</summary>
     public (ChangeFinder.Changes Changes, IReadOnlyList<FileProblem> Problems, BackupTotals Totals) Preview(IReadOnlyList<BackupSource> sources, CancellationToken cancel = default) =>
@@ -63,8 +70,7 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
 
         using var reserved = store.Reserve();
         using var index = BackupIndex.Open(store.DataFolder);
-        var pacer = new Pacer(options, cancel);
-        var saver = new FileSaver(store, index, options, dataKey, pacer);
+        var saver = new FileSaver(store, index, options, dataKey, cancel);
         saver.SettleUnfinished();
         store.RememberSources(sources, options.ProfileFolder);
 
@@ -76,7 +82,7 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
             index.Saved(file.Key, new IndexEntry(file.Size, file.ModifiedUtc, null), durable: false);
         }
 
-        var toSave = changes.New.Concat(changes.Changed).Where(f => CanSave(f, tally)).ToList();
+        var toSave = changes.New.Concat(changes.Changed).Where(f => CanSave(f, tally)).OrderBy(f => f.Size >= Large).ToList();
         tally.FilesToSave = toSave.Count;
         tally.BytesToSave = toSave.Sum(f => store.StoredSize(f.Size));
         if (changes.LooksUnusual && !saveUnusualChanges)
@@ -96,15 +102,27 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
         }
 
         var replaced = changes.Changed.Select(f => f.Key).ToHashSet(PathNames.Comparer);
-        void Report(BackupPhase phase) => progress?.Report(new BackupProgress(phase, tally.FilesSaved, tally.FilesToSave, tally.BytesDone, tally.BytesToSave));
+        void Report(BackupPhase phase)
+        {
+            lock (tally)
+            {
+                progress?.Report(new BackupProgress(phase, tally.FilesSaved, tally.FilesToSave, tally.BytesDone, tally.BytesToSave));
+            }
+        }
 
         var retry = new List<(SourceFile File, FileProblem Problem)>();
-        foreach (var file in toSave)
+        var struggling = false;
+        SavingQueue.Run(toSave, () => Volatile.Read(ref struggling) ? Pace.OneAtATime : options.Pace(), (file, stop) =>
         {
             Report(BackupPhase.Saving);
-            if (TrySave(saver, file, tally, replaced, () => Report(BackupPhase.Saving), cancel) is { } problem)
+            if (TrySave(saver, file, tally, replaced, () => Report(BackupPhase.Saving), stop) is not { } problem)
             {
-                if (problem.Kind is ProblemKind.InUse or ProblemKind.KeptChanging)
+                return;
+            }
+
+            lock (tally)
+            {
+                if (problem.Kind is ProblemKind.InUse or ProblemKind.KeptChanging or ProblemKind.CouldNotRead or ProblemKind.DiskFailing)
                 {
                     retry.Add((file, problem));
                 }
@@ -113,14 +131,24 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
                     tally.Problems.Add(problem);
                 }
             }
-        }
+
+            // Asking a failing disk for several files at once only makes it work harder.
+            Volatile.Write(ref struggling, struggling || problem.Kind is ProblemKind.CouldNotRead or ProblemKind.DiskFailing);
+        }, cancel);
 
         if (retry.Count > 0)
         {
             cancel.WaitHandle.WaitOne(options.RetryDelay);
-            foreach (var (file, _) in retry)
+            var rereading = Stopwatch.StartNew();
+            foreach (var (file, before) in retry.OrderBy(r => r.Problem.Kind is ProblemKind.CouldNotRead or ProblemKind.DiskFailing))
             {
                 cancel.ThrowIfCancellationRequested();
+                if (rereading.Elapsed > LongestReread)
+                {
+                    tally.Problems.Add(before);
+                    continue;
+                }
+
                 var now = new FileInfo(file.FullPath);
                 if (!now.Exists)
                 {
@@ -140,7 +168,7 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
         index.Compact();
         tally.Saved = true;
 
-        var check = new BackupCheck(store, index, options, pacer);
+        var check = new BackupCheck(store, index, options, new Pacer(options, cancel));
         if (check.IsDue(options.Now().ToUniversalTime()))
         {
             var byKey = files.ToDictionary(f => f.Key, PathNames.Comparer);
@@ -210,41 +238,65 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
 
     private FileProblem? TrySave(FileSaver saver, SourceFile file, Tally tally, HashSet<string> replaced, Action report, CancellationToken cancel)
     {
-        var before = tally.BytesDone;
+        // Other files may be adding to the tally at the same time, so this only ever takes back what this one added.
+        var counted = 0L;
+        void Count(long bytes)
+        {
+            lock (tally)
+            {
+                tally.BytesDone += bytes;
+                counted += bytes;
+            }
+        }
+
+        var saved = false;
         try
         {
             saver.Save(file, copied =>
             {
-                tally.BytesDone += copied;
+                Count(copied);
                 report();
             }, cancel);
-            tally.BytesDone = before + store.StoredSize(file.Size);
-            tally.FilesSaved++;
-            tally.FilesReplaced += replaced.Contains(file.Key) ? 1 : 0;
+            saved = true;
+            lock (tally)
+            {
+                Count(store.StoredSize(file.Size) - counted);
+                tally.FilesSaved++;
+                tally.FilesReplaced += replaced.Contains(file.Key) ? 1 : 0;
+            }
+
             return null;
         }
         catch (SourceChangedException)
         {
-            tally.BytesDone = before;
             return new FileProblem(ProblemKind.KeptChanging, file.FullPath, file.Program);
         }
         catch (SourceReadException e) when (e.InnerException is FileNotFoundException or DirectoryNotFoundException)
         {
             // Deleted on the PC since we looked, so there's nothing to save.
-            tally.FilesToSave--;
+            lock (tally)
+            {
+                tally.FilesToSave--;
+            }
+
             return null;
         }
         catch (SourceReadException e)
         {
-            tally.BytesDone = before;
             return new FileProblem(DescribeReadProblem(e.InnerException!, file), file.FullPath, file.Program);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException && !IsDriveProblem(e))
         {
             // Put this file back as it was, so one bad file doesn't stop the rest.
-            saver.SettleUnfinished();
-            tally.BytesDone = before;
+            saver.SettleReplacements();
             return new FileProblem(ProblemKind.CouldNotSave, file.FullPath, file.Program);
+        }
+        finally
+        {
+            if (!saved)
+            {
+                Count(-counted);
+            }
         }
     }
 
@@ -254,6 +306,7 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
         >= CloudFileErrorsFrom and <= CloudFileErrorsTo => ProblemKind.OnlineOnly,
         _ when file.OnlineOnly => ProblemKind.OnlineOnly,
         _ when e is UnauthorizedAccessException => ProblemKind.NoPermission,
+        _ when DiskTrouble.IsCause(e) => ProblemKind.DiskFailing,
         _ => ProblemKind.CouldNotRead,
     };
 
