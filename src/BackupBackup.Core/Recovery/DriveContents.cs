@@ -15,7 +15,7 @@ public sealed record PcFolder(string Path, bool Covered, int Same, int NewerOnPc
 public sealed record DriveFile(string Path, string RelativePath, long Size, DateTime ModifiedUtc, bool OnlineOnly = false);
 
 /// <param name="Files">How many files are on the drive.</param>
-/// <param name="Incomplete">There were too many files to look at them all.</param>
+/// <param name="Incomplete">There were too many files, or too little time, to look at them all properly.</param>
 public sealed record DriveScan(int Files, IReadOnlyList<PcFolder> PcFolders, IReadOnlyList<DriveFile> NewerOnDrive, IReadOnlyList<DriveFile> OnlyOnDrive, bool Incomplete)
 {
     private const int FewestFiles = 5;
@@ -47,7 +47,7 @@ public static class DriveContents
     /// <summary>Old copies of Windows are deleted without asking, so nothing should count as being on this PC because of one.</summary>
     private static readonly string[] IgnoredOnPc = [.. Ignored, "Windows.old*", "$*"];
 
-    public static DriveScan Scan(string driveRoot, IReadOnlyList<string> pcPlaces, IReadOnlyList<string> chosenFolders, CancellationToken cancel, int mostFiles = 300_000)
+    public static DriveScan Scan(string driveRoot, IReadOnlyList<string> pcPlaces, IReadOnlyList<string> chosenFolders, CancellationToken cancel, int mostFiles = 300_000, TimeSpan? timeForReading = null)
     {
         var onDrive = new List<DriveFile>();
         var incomplete = !Collect(driveRoot, driveRoot, onDrive, mostFiles, [], Ignored, cancel);
@@ -67,7 +67,8 @@ public static class DriveContents
             onPc.AddRange(found);
         }
 
-        var pairs = new DriveMatcher(onPc, path => IsInAny(path, chosen), TimeForReading, cancel).Pair(onDrive);
+        var matcher = new DriveMatcher(onPc, path => IsInAny(path, chosen), timeForReading ?? TimeForReading, cancel);
+        var pairs = matcher.Pair(onDrive);
 
         // Several old copies of a file on the drive count once, and the best of them decides how it compares.
         var matched = pairs.Values.GroupBy(p => p.Pc.Path, PathNames.Comparer)
@@ -89,7 +90,7 @@ public static class DriveContents
             folders.OrderByDescending(f => f.Files).ToList(),
             onDrive.Where(f => pairs.TryGetValue(f, out var pair) && pair.Match == Match.NewerOnDrive).ToList(),
             onDrive.Where(f => !pairs.ContainsKey(f)).ToList(),
-            incomplete);
+            incomplete || matcher.RanOutOfTime);
     }
 
     private static PcFolder Count(string folder, bool covered, IEnumerable<string> files, Dictionary<string, Match> matched)

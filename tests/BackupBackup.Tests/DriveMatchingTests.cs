@@ -160,6 +160,16 @@ public sealed class DriveMatchingTests : IDisposable
     }
 
     [Fact]
+    public void Running_out_of_time_is_admitted()
+    {
+        Write("drive/phone/IMG_0001.jpg", "photo", 400);
+        Write("pc/Pictures/Beach.jpg", "photo", 30);
+
+        Assert.True(DriveContents.Scan(Drive, [Pc], [], CancellationToken.None, timeForReading: TimeSpan.Zero).Incomplete);
+        Assert.False(Scan("Pictures").Incomplete);
+    }
+
+    [Fact]
     public void Camera_names_alone_never_count_as_the_same_photo()
     {
         for (var n = 0; n < 30; n++)

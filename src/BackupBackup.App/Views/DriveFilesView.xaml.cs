@@ -50,6 +50,11 @@ internal sealed partial class DriveFilesView : UserControl, IDisposable
         {
             // Left the page before it finished.
         }
+        catch (Exception e)
+        {
+            Log.Write("Couldn't compare the drive", e);
+            Say("The drive couldn't be compared", "Nothing on it has been changed. Go back and try again.");
+        }
     }
 
     private void Say(string title, string text)

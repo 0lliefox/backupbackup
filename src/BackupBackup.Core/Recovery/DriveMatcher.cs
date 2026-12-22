@@ -58,6 +58,9 @@ internal sealed partial class DriveMatcher(IReadOnlyList<DriveFile> onPc, Func<s
     private readonly Dictionary<DriveFile, (DriveFile Pc, Match Match)> _pairs = [];
     private readonly Stopwatch _reading = new();
 
+    /// <summary>Whether time ran out before every file that needed reading was read, so some pairs may be missing or unchecked.</summary>
+    public bool RanOutOfTime { get; private set; }
+
     public IReadOnlyDictionary<DriveFile, (DriveFile Pc, Match Match)> Pair(IReadOnlyList<DriveFile> onDrive)
     {
         PairCopies(onDrive);
@@ -257,8 +260,14 @@ internal sealed partial class DriveMatcher(IReadOnlyList<DriveFile> onPc, Func<s
             return known;
         }
 
-        if (file.OnlineOnly || _reading.Elapsed > timeForReading)
+        if (file.OnlineOnly)
         {
+            return null;
+        }
+
+        if (_reading.Elapsed >= timeForReading)
+        {
+            RanOutOfTime = true;
             return null;
         }
 

@@ -61,7 +61,7 @@ internal sealed class DriveFilesPanel : StackPanel
 
         if (scan.Incomplete)
         {
-            AddParagraph("There were too many files to look at them all, so this is only part of the picture.");
+            AddParagraph("There was too much to check every file, so some that are on this PC may be listed as missing.");
         }
     }
 
