@@ -335,8 +335,8 @@ public sealed class DriveMatchingTests : IDisposable
     [Fact]
     public void The_comparison_is_put_in_plain_words()
     {
-        Assert.Equal("The drive has copies of 20 files from Documents. 12 of them have a newer version on this PC. Your next backup includes those.", Wording.ForDriveCopies(new PcFolder(Path.Combine(Pc, "Documents"), true, 8, 12, 0)));
-        Assert.Equal("The drive has copies of 1 file from Work. It has a newer version on this PC.", Wording.ForDriveCopies(new PcFolder(Path.Combine(Pc, "Work"), false, 0, 1, 0)));
+        Assert.Equal("The drive has copies of 20 files from Documents. 12 of them have a newer version on this PC, which your backup includes.", Wording.ForDriveCopies(new PcFolder(Path.Combine(Pc, "Documents"), true, 8, 12, 0)));
+        Assert.Equal("The drive has a copy of 1 file from Work. It has a newer version on this PC.", Wording.ForDriveCopies(new PcFolder(Path.Combine(Pc, "Work"), false, 0, 1, 0)));
         Assert.Equal("The drive has copies of 5 files from Work.", Wording.ForDriveCopies(new PcFolder(Path.Combine(Pc, "Work"), false, 5, 0, 0)));
 
         var file = new DriveFile("/d/a/b/Will.docx", "a/b/Will.docx", 2048, Today);

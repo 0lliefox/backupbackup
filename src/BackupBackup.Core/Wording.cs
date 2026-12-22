@@ -119,11 +119,14 @@ public static class Wording
     public static string ForDriveCopies(PcFolder folder)
     {
         var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder.Path));
-        var newer = folder.NewerOnPc == 0 ? ""
-            : folder.NewerOnPc == folder.Files ? $" {(folder.Files == 1 ? "It has" : "They all have")} a newer version on this PC."
-            : $" {folder.NewerOnPc.ToString("N0", English)} of them {(folder.NewerOnPc == 1 ? "has" : "have")} a newer version on this PC.";
-        var saved = folder is { Covered: true, NewerOnPc: > 0 } ? $" Your next backup includes {(folder.NewerOnPc == 1 ? "it" : "those")}." : "";
-        return $"The drive has copies of {Files(folder.Files)} from {name}.{newer}{saved}";
+        var copies = folder.Files == 1 ? "a copy of 1 file" : $"copies of {Files(folder.Files)}";
+        if (folder.NewerOnPc == 0)
+        {
+            return $"The drive has {copies} from {name}.";
+        }
+
+        var newer = folder.Files == 1 ? "It has" : folder.NewerOnPc == folder.Files ? "They all have" : $"{folder.NewerOnPc.ToString("N0", English)} of them {(folder.NewerOnPc == 1 ? "has" : "have")}";
+        return $"The drive has {copies} from {name}. {newer} a newer version on this PC{(folder.Covered ? ", which your backup includes" : "")}.";
     }
 
     public static string ForNewerOnDrive(IReadOnlyList<DriveFile> files) => files.Count == 1
