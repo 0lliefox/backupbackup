@@ -19,6 +19,7 @@ Needs 64-bit Windows 10 or 11. The app updates itself.
 - Copies only new and changed files, and keeps the last five versions of each.
 - Never deletes a backed-up file because you deleted the original.
 - Carries on where it left off after a crash or an unplugged drive.
+- Eases off while you're using the PC, with a full speed button for when you'd rather it finished sooner.
 - Includes files that programs hide away, such as Lightroom catalogues, Outlook email and browser bookmarks. Never saved passwords.
 - Gets back one file, or everything on a new PC, without replacing what's there.
 - Reads the whole backup back once a month, and saves again anything the drive has damaged.
