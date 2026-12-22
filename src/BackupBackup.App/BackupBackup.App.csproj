@@ -25,6 +25,8 @@
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\Fonts\*.ttf" />
     <None Include="Assets\Fonts\OFL.txt" CopyToOutputDirectory="PreserveNewest" Link="Figtree licence.txt" />
+    <None Include="..\..\LICENSE" CopyToOutputDirectory="PreserveNewest" Link="Licence.txt" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" Link="Other licences.txt" />
   </ItemGroup>
 
   <ItemGroup>
@@ -34,5 +36,13 @@
   <ItemGroup>
     <ProjectReference Include="..\BackupBackup.Core\BackupBackup.Core.csproj" />
   </ItemGroup>
+
+  <!-- The installer carries the .NET runtime, so it has to carry the runtime's licences as well. -->
+  <Target Name="AddRuntimeLicences" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(SelfContained)' == 'true'">
+    <ItemGroup>
+      <RuntimeLicence Include="%(ResolvedRuntimePack.PackageDirectory)\LICENSE*;%(ResolvedRuntimePack.PackageDirectory)\THIRD-PARTY-NOTICES*" Pack="%(ResolvedRuntimePack.FrameworkName)" />
+      <ResolvedFileToPublish Include="@(RuntimeLicence)" RelativePath="Licences\%(RuntimeLicence.Pack)\%(Filename).txt" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
 </Project>

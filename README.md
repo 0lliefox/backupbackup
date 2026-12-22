@@ -47,4 +47,4 @@ git tag v1.2.3 && git push origin v1.2.3
 
 ## Licence
 
-[MIT](LICENSE). Uses the [Figtree](https://github.com/erikdkennedy/figtree) typeface, under the [SIL Open Font License](src/BackupBackup.App/Assets/Fonts/OFL.txt).
+[MIT](LICENSE). Uses the [Figtree](https://github.com/erikdkennedy/figtree) typeface, under the [SIL Open Font License](src/BackupBackup.App/Assets/Fonts/OFL.txt). Other parts are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
