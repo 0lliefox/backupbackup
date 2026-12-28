@@ -25,7 +25,7 @@ Needs 64-bit Windows 10 or 11. The app updates itself.
 - Reads the whole backup back once a month, and saves again anything the drive has damaged.
 - Moves to a new or bigger drive from Settings, keeping the same password.
 - Points out folders with your files in that aren't being backed up, including ones the drive already has copies of.
-- Shows how things stand with an icon by the clock, and reminds you as often as you choose.
+- Shows how things stand with an icon by the clock, and reminds you as often as you choose: sooner after lots of new photos or documents, later if nothing has changed.
 
 Your files are kept as ordinary files in a `Backup Backup` folder on the drive. You can add a password, which encrypts their contents but not their names.
 

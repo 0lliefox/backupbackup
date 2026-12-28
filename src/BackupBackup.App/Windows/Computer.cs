@@ -65,10 +65,14 @@ internal static class Computer
     public static string PathOf(ChosenFolder folder) =>
         (folder.KnownFolder is null ? folder.Path : FindUsualFolder(folder.KnownFolder)) ?? folder.DriveFolder;
 
+    /// <summary>The chosen folders, without the programs.</summary>
+    public static IReadOnlyList<BackupSource> FoldersFor(AppSettings settings) =>
+        settings.Folders.Select(f => new BackupSource(f.DriveFolder, PathOf(f), KnownFolder: f.KnownFolder)).ToList();
+
     /// <summary>Turns the choices made at setup into the folders to back up right now.</summary>
     public static IReadOnlyList<BackupSource> SourcesFor(AppSettings settings)
     {
-        var folders = settings.Folders.Select(f => new BackupSource(f.DriveFolder, PathOf(f), KnownFolder: f.KnownFolder)).ToList();
+        var folders = FoldersFor(settings);
         var programs = ProgramCatalog.Find(FindPlace, folders.Select(f => f.Path).ToList());
         return [.. folders, .. programs.Where(p => settings.Includes(p.Program)).SelectMany(p => p.Sources)];
     }
@@ -133,6 +137,26 @@ internal static class Computer
         return GetLastInputInfo(ref last) && unchecked((uint)Environment.TickCount - last.At) < 60_000;
     }
 
+    /// <summary>Runs something on its own thread that gives way to everything else, including when it uses the disk.</summary>
+    public static Task<T> RunQuietly<T>(Func<T> work)
+    {
+        const int BackgroundMode = 0x10000;
+        var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        new Thread(() =>
+        {
+            try
+            {
+                SetThreadPriority(GetCurrentThread(), BackgroundMode);
+                done.SetResult(work());
+            }
+            catch (Exception e)
+            {
+                done.SetException(e);
+            }
+        }) { IsBackground = true }.Start();
+        return done.Task;
+    }
+
     public static void StayAwake(bool awake) => SetThreadExecutionState(awake ? 0x80000001 : 0x80000000);
 
     public static void BlockShutdown(nint window, string reason) => ShutdownBlockReasonCreate(window, reason);
@@ -187,6 +211,13 @@ internal static class Computer
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetLastInputInfo(ref LastInput last);
+
+    [DllImport("kernel32.dll")]
+    private static extern nint GetCurrentThread();
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetThreadPriority(nint thread, int priority);
 
     [DllImport("kernel32.dll")]
     private static extern uint SetThreadExecutionState(uint flags);

@@ -27,6 +27,9 @@ internal sealed record HomeState(Look Look, string Title, string Detail, HomeBut
 {
     public double? Fraction { get; init; }
 
+    /// <summary>Only says how long it's been, so it can be brought up to date at any time.</summary>
+    public bool IsWaitingForDrive { get; init; }
+
     public IReadOnlyList<FileProblem> Problems { get; init; } = [];
 }
 
@@ -62,6 +65,7 @@ internal sealed class AppController
     private BackupDrive? _drive;
     private CancellationTokenSource? _stop;
     private CancellationTokenSource? _checking;
+    private CancellationTokenSource? _lookingForNewFiles;
     private LatestProgress? _progress;
     private Func<Task>? _whenDriveReturns;
     private Guid _waitingFor;
@@ -78,7 +82,7 @@ internal sealed class AppController
     {
         _alerts = new AlertSender(AppPaths.Alerts, new HttpClient { Timeout = TimeSpan.FromSeconds(20) }, () => SupportCodeText, Updater.Version, Environment.OSVersion.Version.ToString());
         _drivesTimer = new DispatcherTimer(LookForDrivesEvery, DispatcherPriority.Background, (_, _) => LookForDrives(), Dispatcher.CurrentDispatcher);
-        _checkTimer = new DispatcherTimer(CheckEvery, DispatcherPriority.Background, (_, _) => RegularCheck(), Dispatcher.CurrentDispatcher);
+        _checkTimer = new DispatcherTimer(CheckEvery, DispatcherPriority.Background, (_, _) => RegularCheck(starting: false), Dispatcher.CurrentDispatcher);
         _progressTimer.Tick += (_, _) => ShowProgress();
         State = NoDriveState();
     }
@@ -177,7 +181,7 @@ internal sealed class AppController
         LookForDrives();
         _drivesTimer.Start();
         _checkTimer.Start();
-        RegularCheck();
+        RegularCheck(starting: true);
     }
 
     public void SaveSettings(Func<AppSettings, AppSettings> change) => _settings.Update(change);
@@ -334,7 +338,9 @@ internal sealed class AppController
                     IsInUse = () => !_fullSpeed && Computer.IsInUse(),
                     Pace = () => _fullSpeed ? fullSpeed.Value : Pace.OneAtATime,
                 };
-                return new BackupEngine(store, options, store.IsLocked ? key : null).Run(sources, progress, saveUnusualChanges, stop);
+                var finished = new BackupEngine(store, options, store.IsLocked ? key : null).Run(sources, progress, saveUnusualChanges, stop);
+                RememberFiles(finished.Files, store.Info.Id);
+                return finished;
             });
         }
         catch (Exception e)
@@ -594,6 +600,7 @@ internal sealed class AppController
 
         var arrived = _drive is null;
         _drive = match;
+        _lookingForNewFiles?.Cancel();
         if (Settings.Lock is null && FindStore(match)?.Info.Lock is { } found)
         {
             _settings.Update(st => st with { Lock = found });
@@ -629,7 +636,7 @@ internal sealed class AppController
         Show(new HomeState(Look.Ready, "Your backup drive is connected", "Checking what has changed since last time.", BackUpButton(interrupted ? "Carry on" : "Back up now"), NotNow));
         try
         {
-            var (changes, problems, totals) = await Task.Run(() =>
+            var (changes, problems, totals, files) = await Task.Run(() =>
                 new BackupEngine(store, Computer.EngineOptionsFor(drive)).Preview(Computer.SourcesFor(Settings), checking.Token));
             if (checking.IsCancellationRequested || Activity != Activity.None)
             {
@@ -638,6 +645,7 @@ internal sealed class AppController
 
             if (changes.Total == 0 && problems.Count == 0)
             {
+                Task.Run(() => RememberFiles(files, store.Info.Id)).Forget();
                 _settings.Update(s => s with { LastBackupUtc = DateTime.UtcNow, BackupRunning = false, RemindersSinceBackup = 0 });
                 Show(new HomeState(Look.Done, "Everything is already backed up", $"Nothing has changed since last time. {Wording.Summary(totals)} Remove the drive safely before you unplug it.", RemoveButton));
                 return;
@@ -804,16 +812,17 @@ internal sealed class AppController
 
     private BackupStore? FindStore(BackupDrive drive) => drive.Backups.FirstOrDefault(b => b.Info.Id == Settings.BackupId);
 
-    private HomeState NoDriveState()
+    private HomeState NoDriveState() => DescribeNoDrive() with { IsWaitingForDrive = true };
+
+    private HomeState DescribeNoDrive()
     {
         if (Settings.LastBackupUtc is not { } last)
         {
             return new HomeState(Look.Calm, "Ready for your first backup", "Plug in your backup drive to begin.");
         }
 
-        var days = (DateTime.UtcNow - last).Days;
-        return Reminders.IsOverdue(Settings, DateTime.UtcNow)
-            ? new HomeState(Look.Attention, $"It's been {Wording.Weeks(days)} since your last backup", "Plug in your backup drive to save anything new.")
+        return Wording.ForReminder(Settings, DateTime.UtcNow) is { } reminder
+            ? new HomeState(Look.Attention, reminder.Title, reminder.Detail)
             : new HomeState(Look.Calm, $"Last backed up {Wording.When(last, DateTime.UtcNow)}", "Plug in your backup drive whenever you want to back up again.");
     }
 
@@ -858,6 +867,11 @@ internal sealed class AppController
                 return new TrayStatus(TrayLook.NeedsYou, $"Backup Backup: last backed up {Wording.When(last, now)}. Plug in your drive to back up.");
             }
 
+            if (_drive is null && Reminders.HasManyNewFiles(Settings, now))
+            {
+                return new TrayStatus(TrayLook.NeedsYou, "Backup Backup: you have new files to back up. Plug in your drive to save them.");
+            }
+
             return State.Look == Look.Attention
                 ? new TrayStatus(TrayLook.NeedsYou, $"Backup Backup: {State.Title}")
                 : new TrayStatus(TrayLook.AllGood, $"Backup Backup: last backed up {Wording.When(last, now)}");
@@ -892,6 +906,7 @@ internal sealed class AppController
     private void Begin(Activity activity, HomeState state)
     {
         _checking?.Cancel();
+        _lookingForNewFiles?.Cancel();
         _whenDriveReturns = null;
         Activity = activity;
         _stop = new CancellationTokenSource();
@@ -975,25 +990,12 @@ internal sealed class AppController
     }
 
     /// <summary>Reminders, alerts and updates. Runs every few minutes and is careful to do nothing during a backup.</summary>
-    private async void RegularCheck()
+    private async void RegularCheck(bool starting)
     {
         try
         {
+            RemindAsync(starting).Forget();
             var now = DateTime.UtcNow;
-            if (Activity == Activity.None && Reminders.IsGoodTime(DateTime.Now))
-            {
-                if (_drive is not null && !IsWindowOpen() && Reminders.ShouldAskAgain(Settings, now))
-                {
-                    await AskAboutChangesAsync();
-                }
-                else if (Reminders.ShouldRemind(Settings, _drive is not null, now))
-                {
-                    _settings.Update(s => s with { LastReminderUtc = now, RemindersSinceBackup = s.RemindersSinceBackup + 1 });
-                    Show(NoDriveState());
-                    Notice?.Invoke(State.Title, State.Detail);
-                }
-            }
-
             if (Reminders.ShouldAlertOverdue(Settings, now))
             {
                 _settings.Update(s => s with { LastOverdueAlertUtc = now });
@@ -1016,6 +1018,115 @@ internal sealed class AppController
         catch (Exception e)
         {
             Log.Write("A regular check failed", e);
+        }
+    }
+
+    private async Task RemindAsync(bool starting)
+    {
+        // The PC is busy while it starts, even if nobody has touched it yet.
+        if (_lookingForNewFiles is not null || !await LookForNewFilesAsync(isBusy: starting || Computer.IsInUse()))
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if (Activity != Activity.None || !Reminders.IsGoodTime(DateTime.Now))
+        {
+            return;
+        }
+
+        if (_drive is not null && !IsWindowOpen() && Reminders.ShouldAskAgain(Settings, now))
+        {
+            await AskAboutChangesAsync();
+        }
+        else if (Reminders.ShouldRemind(Settings, _drive is not null, now))
+        {
+            _settings.Update(s => s with { LastReminderUtc = now, RemindersSinceBackup = s.RemindersSinceBackup + 1 });
+            Show(NoDriveState());
+            Log.Write($"Reminded: {State.Title}");
+            Notice?.Invoke(State.Title, State.Detail);
+        }
+    }
+
+    /// <summary>
+    /// While the drive is away, looks at what has changed on this PC, if that's due. Returns false if the answer
+    /// isn't known yet, so any reminder should wait for it.
+    /// </summary>
+    private async Task<bool> LookForNewFilesAsync(bool isBusy)
+    {
+        var settings = Settings;
+        if (Activity != Activity.None || !Reminders.ShouldLook(settings, _drive is not null, DateTime.UtcNow))
+        {
+            return true;
+        }
+
+        if (isBusy && Reminders.CanWaitToLook(settings, DateTime.UtcNow))
+        {
+            return false;
+        }
+
+        using var looking = _lookingForNewFiles = new CancellationTokenSource();
+        try
+        {
+            var stop = looking.Token;
+            var found = await Computer.RunQuietly(() => FindNewFiles(settings, stop));
+            if (stop.IsCancellationRequested || Settings.LastBackupUtc != settings.LastBackupUtc)
+            {
+                return false;
+            }
+
+            _settings.Update(s => s with { NewFiles = found });
+            if (State.IsWaitingForDrive)
+            {
+                Show(NoDriveState());
+            }
+
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        finally
+        {
+            _lookingForNewFiles = null;
+        }
+    }
+
+    private static NewFiles FindNewFiles(AppSettings settings, CancellationToken stop)
+    {
+        var now = DateTime.UtcNow;
+        try
+        {
+            if (FileList.Read(AppPaths.FileList, settings.BackupId!.Value) is not { } before)
+            {
+                Log.Write("Can't tell what's new, because there's no list from the last backup");
+                return NewFiles.Unknown(now);
+            }
+
+            var took = System.Diagnostics.Stopwatch.StartNew();
+            var (files, problems) = Scanner.Scan(Computer.FoldersFor(settings), stop);
+            var found = before.Compare(files, couldCheckAll: problems.Count == 0, now);
+            Log.Write($"Looked for new files in {took.Elapsed.TotalSeconds:0.0}s: {found.Personal} personal and {found.Others} other of {files.Count}, {problems.Count} problems, {(found.Certain ? "certain" : "not certain")}");
+            return found;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Write("Couldn't look for new files", e);
+            return NewFiles.Unknown(now);
+        }
+    }
+
+    /// <summary>Keeps a list of what has been backed up, to notice what's new later. Going without only means reminding by time alone.</summary>
+    private static void RememberFiles(FileList? files, Guid backupId)
+    {
+        try
+        {
+            files?.Write(AppPaths.FileList, backupId);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Write("Couldn't keep a list of the files", e);
         }
     }
 

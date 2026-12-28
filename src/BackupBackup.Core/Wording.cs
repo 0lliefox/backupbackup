@@ -2,6 +2,7 @@ using System.Globalization;
 using BackupBackup.Core.Engine;
 using BackupBackup.Core.Programs;
 using BackupBackup.Core.Recovery;
+using BackupBackup.Core.Settings;
 
 namespace BackupBackup.Core;
 
@@ -111,6 +112,37 @@ public static class Wording
 
     /// <summary>For example "a week" or "3 weeks".</summary>
     public static string Weeks(int days) => days < 14 ? "a week" : $"{days / 7} weeks";
+
+    /// <summary>What to say when it's time to back up, or null if it isn't yet.</summary>
+    public static Message? ForReminder(AppSettings settings, DateTime nowUtc)
+    {
+        if (settings.LastBackupUtc is not { } last)
+        {
+            return null;
+        }
+
+        var found = Reminders.FoundSinceBackup(settings);
+        if (Reminders.IsOverdue(settings, nowUtc))
+        {
+            return new($"It's been {Weeks((nowUtc - last).Days)} since your last backup",
+                found is { Personal: > 0 } ? $"{NewSince(found)} since then. Plug in your backup drive to save {(found.Personal == 1 ? "it" : "them")}."
+                : Reminders.IsNothingNew(settings, nowUtc) ? "Nothing seems to have changed since then, but plug in your backup drive to make sure."
+                : "Plug in your backup drive to save anything new.");
+        }
+
+        return found is not null && Reminders.HasManyNewFiles(settings, nowUtc)
+            ? new("You have new files to back up", $"{NewSince(found)} since your last backup {When(last, nowUtc)}. Plug in your backup drive to save them.")
+            : null;
+    }
+
+    /// <summary>For example "84 photos and 1 document are new or have changed". Only mentions files people make themselves.</summary>
+    private static string NewSince(NewFiles found)
+    {
+        var parts = new (int Count, string Name)[] { (found.Photos, "photo"), (found.Videos, "video"), (found.Recordings, "recording"), (found.Documents, "document") }
+            .Where(k => k.Count > 0).Select(k => $"{k.Count.ToString("N0", English)} {k.Name}{(k.Count == 1 ? "" : "s")}").ToList();
+        var all = parts.Count == 1 ? parts[0] : $"{string.Join(", ", parts.SkipLast(1))} and {parts[^1]}";
+        return found.Personal == 1 ? $"{all} is new or has changed" : $"{all} are new or have changed";
+    }
 
     private static string SavedSoFar(int count) => count switch
     {

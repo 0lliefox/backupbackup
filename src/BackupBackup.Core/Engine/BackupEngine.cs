@@ -21,11 +21,11 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
     private static readonly TimeSpan LongestReread = TimeSpan.FromMinutes(10);
 
     /// <summary>Works out what a backup would save, without saving anything.</summary>
-    public (ChangeFinder.Changes Changes, IReadOnlyList<FileProblem> Problems, BackupTotals Totals) Preview(IReadOnlyList<BackupSource> sources, CancellationToken cancel = default) =>
+    public (ChangeFinder.Changes Changes, IReadOnlyList<FileProblem> Problems, BackupTotals Totals, FileList Files) Preview(IReadOnlyList<BackupSource> sources, CancellationToken cancel = default) =>
         OnDrive(() =>
         {
             var (files, problems) = Scanner.Scan(sources, cancel);
-            return (Compare(files, BackupIndex.Read(store.DataFolder)), (IReadOnlyList<FileProblem>)problems, store.Totals());
+            return (Compare(files, BackupIndex.Read(store.DataFolder)), (IReadOnlyList<FileProblem>)problems, store.Totals(), FileList.Of(files, complete: problems.Count == 0));
         });
 
     /// <param name="saveUnusualChanges">Go ahead even though a surprising number of files have changed.</param>
@@ -75,6 +75,7 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
         store.RememberSources(sources, options.ProfileFolder);
 
         var (files, problems) = Scanner.Scan(sources, cancel);
+        tally.Files = files;
         tally.Problems.AddRange(problems);
         var changes = Compare(files, index.Entries);
         foreach (var file in changes.AlreadyThere)
@@ -354,6 +355,9 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
 
         public long BytesToSave { get; set; }
 
+        /// <summary>What was found on the PC.</summary>
+        public IReadOnlyList<SourceFile> Files { get; set; } = [];
+
         public List<FileProblem> Problems { get; } = [];
 
         /// <summary>Everything was saved, and only the check of older files was still going.</summary>
@@ -366,6 +370,9 @@ public sealed class BackupEngine(BackupStore store, EngineOptions options, byte[
         public bool CheckFinished { get; set; }
 
         public BackupResult Result(BackupOutcome outcome) =>
-            new(outcome, FilesSaved, FilesToSave, FilesReplaced: FilesReplaced, Problems: Problems.ToList(), FilesVerified: FilesVerified, FilesRepaired: FilesRepaired, CheckFinished: CheckFinished);
+            new(outcome, FilesSaved, FilesToSave, FilesReplaced: FilesReplaced, Problems: Problems.ToList(), FilesVerified: FilesVerified, FilesRepaired: FilesRepaired, CheckFinished: CheckFinished)
+            {
+                Files = outcome == BackupOutcome.Finished ? FileList.Of(Files, complete: Problems.Count == 0) : null,
+            };
     }
 }

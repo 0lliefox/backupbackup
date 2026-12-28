@@ -16,13 +16,6 @@ public static class FolderSuggestions
     private const int MostFilesToCount = 20_000;
     private const int MostDepth = 8;
 
-    private static readonly HashSet<string> Personal = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".doc", ".docx", ".odt", ".rtf", ".pages", ".pdf", ".txt", ".xls", ".xlsx", ".ods", ".csv", ".ppt", ".pptx", ".pub",
-        ".jpg", ".jpeg", ".png", ".heic", ".tif", ".tiff", ".raw", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".psd", ".ai", ".indd",
-        ".mp4", ".mov", ".avi", ".m4v", ".mts", ".mp3", ".m4a", ".wav", ".flac", ".pst", ".ged",
-    };
-
     private static readonly string[] NotPersonal =
     [
         ".*", "$*", "AppData", "Application Data", "Local Settings", "Windows*", "Program Files*", "ProgramData", "Users", "PerfLogs", "Recovery",
@@ -43,7 +36,7 @@ public static class FolderSuggestions
     }
 
     /// <summary>Whether a file is a kind people make or keep themselves, going by the end of its name.</summary>
-    internal static bool IsPersonal(string file) => Personal.Contains(Path.GetExtension(file));
+    internal static bool IsPersonal(string file) => PersonalFiles.KindOf(file) != FileKind.Other;
 
     /// <summary>Whether a folder's name suggests it's someone's own, rather than Windows' or a program's.</summary>
     internal static bool IsPersonalFolder(string name) => !Scanner.Matches(NotPersonal, name);

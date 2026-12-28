@@ -107,6 +107,9 @@ public sealed record BackupResult(
 {
     public IReadOnlyList<FileProblem> Problems { get; init; } = Problems ?? [];
 
+    /// <summary>What the chosen folders held, once a backup has finished. Null if it didn't.</summary>
+    public FileList? Files { get; init; }
+
     public bool EverythingSaved => Outcome == BackupOutcome.Finished && Problems.Count == 0 && FilesRepaired == 0;
 }
 

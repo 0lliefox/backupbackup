@@ -11,6 +11,9 @@ internal static class AppPaths
 
     public static string Alerts => Path.Combine(Folder, "alerts.json");
 
+    /// <summary>What the chosen folders held at the last backup.</summary>
+    public static string FileList => Path.Combine(Folder, "last backup.json");
+
     public static string LogFile => Path.Combine(Folder, "log.txt");
 
     /// <summary>Present while the app is starting. Finding it already there means the last start failed.</summary>
